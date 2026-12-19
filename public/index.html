@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060a12">
+<title>Quantum AI · 智能投研量化系统</title>
+<meta name="description" content="AI 投研量化系统：实时行情、战法扫描、政策与新闻情绪推演、资金面监控。">
+<link rel="stylesheet" href="/app.css?v=48">
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand">
+      <div class="brand-mark">Q</div>
+      <div><div class="brand-t">QUANTUM AI</div><div class="brand-s">RESEARCH TERMINAL</div></div>
+    </div>
+    <div class="nav-label">投研工作台</div>
+    <nav id="nav"></nav>
+    <div class="side-foot">
+      <div><b>数据链路</b> 10 分钟自动刷新</div>
+      <div id="sideStatus">初始化中…</div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <div class="top-title" id="topTitle">市场总览</div>
+      <span class="chip" id="phaseChip"><i class="dot"></i>--</span>
+      <span class="chip hide-sm" id="updateChip">数据加载中</span>
+      <span class="chip hide-sm" id="sourceChip">数据源 --</span>
+      <div class="top-sp"></div>
+      <span class="chip" id="countdownChip">下次刷新 --:--</span>
+      <button class="btn sm" id="refreshBtn">↻ 刷新</button>
+      <div class="alert-wrap">
+        <button class="alert-btn" id="alertBtn" aria-label="消息提醒" aria-expanded="false" title="消息提醒"></button>
+        <span class="alert-badge" id="alertBadge" hidden>0</span>
+        <div class="alert-panel" id="alertPanel" role="dialog" aria-label="消息提醒"></div>
+      </div>
+    </header>
+    <div class="top-stack">
+    <div class="emo-bar clickable" id="emoBar" data-go="sentiment" title="点击进入情绪周期">
+      <div class="emo-main">
+        <span class="emo-k">情绪周期 · <i id="emoDate">--</i></span>
+        <b class="emo-phase" id="emoPhase">--</b>
+        <span class="tag am" id="emoTrend">--</span>
+      </div>
+      <div class="emo-mid" id="emoDesc">情绪周期数据加载中…</div>
+      <div class="emo-metrics">
+        <span>操作<b id="emoOp">--</b></span>
+        <span>情绪指数<b id="emoIndex">--</b><i class="emo-max">/10</i></span>
+        <span>建议仓位<b class="hl" id="emoAdvice">--</b></span>
+      </div>
+    </div>
+    <div class="pulse" id="pulseBar">
+      <div class="pulse-vol" id="pulseVol">
+        <div class="pulse-theme">
+          <div class="pulse-title">当前主流板块<span class="pulse-phase">TOP3</span></div>
+          <div class="pulse-theme-list" id="pulseThemeList"><span class="pulse-sub">加载中…</span></div>
+          <div class="pulse-sub" id="pulseThemeSub">盘中 15 分钟 · 09:25 首刷</div>
+        </div>
+        <div class="pulse-vol-main clickable" data-stock="sh000001" data-name="上证指数" title="点击查看上证指数K线">
+          <div class="pulse-title"><i class="pulse-dot"></i>大盘量能<span class="pulse-phase" id="pulsePhase">--</span></div>
+          <div class="pulse-mid">
+            <b class="num" id="pulseAmount">--</b>
+            <span class="tag" id="pulseRatio">--</span>
+          </div>
+          <div class="pulse-sub" id="pulseSub">分钟量能 · 10 秒刷新</div>
+        </div>
+      </div>
+      <div class="pulse-ma">
+        <div class="pulse-title">均线支撑<span class="num" id="pulsePrice" style="color:#93a4bb;font-weight:400;margin-left:6px"></span></div>
+        <div class="pulse-lines" id="pulseLines"><span class="pulse-sub">加载中…</span></div>
+        <div class="pulse-alert" id="pulseAlert">--</div>
+      </div>
+    </div>
+    </div>
+    <div class="content">
+      <div id="view"><div class="skeleton">正在接入实时数据链路…</div></div>
+      <div class="foot">QUANTUM AI · 数据来自公开行情与资讯接口，分析结果由规则引擎生成，仅供研究演示，不构成投资建议</div>
+    </div>
+  </main>
+</div>
+<nav class="mobile-nav" id="mobileNav"></nav>
+<div class="toast" id="toast"></div>
+<div class="modal theme-modal" id="themeModal" aria-hidden="true">
+  <div class="modal-mask" data-close-modal></div>
+  <div class="modal-panel theme-panel" role="dialog" aria-modal="true" aria-label="板块涨停个股明细">
+    <div class="modal-h">
+      <div style="min-width:0">
+        <div class="modal-name" id="themeName">--</div>
+        <div class="modal-meta" id="themeMeta">--</div>
+      </div>
+      <div class="theme-strength" id="themeStrength"><b>--</b><small>强度</small></div>
+      <button class="modal-close" data-close-modal aria-label="关闭">×</button>
+    </div>
+    <div class="theme-industries" id="themeIndustries"></div>
+    <div class="theme-stocks" id="themeStocks" data-stock-list></div>
+    <div class="theme-foot">共 <b id="themeCount">0</b> 只涨停 · 点击个股查看分时与 K 线</div>
+  </div>
+</div>
+<div class="modal" id="stockModal" aria-hidden="true">
+  <div class="modal-mask" data-close-modal></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-label="个股行情详情">
+    <div class="modal-h">
+      <div class="modal-nav">
+        <button class="modal-nav-btn" id="prevStock" data-stock-nav="prev" aria-label="上一个股票">‹</button>
+        <button class="modal-nav-btn" id="nextStock" data-stock-nav="next" aria-label="下一个股票">›</button>
+      </div>
+      <div style="min-width:0">
+        <div class="modal-name" id="stockName">--</div>
+        <div class="modal-meta" id="stockMeta">--</div>
+      </div>
+      <div class="modal-price"><b id="stockPrice" class="num">--</b><span id="stockPct" class="num">--</span></div>
+      <button class="modal-close" data-close-modal aria-label="关闭">×</button>
+    </div>
+    <div class="modal-info" id="stockInfo"></div>
+    <div class="period-tabs" id="periodTabs">
+      <button data-period="minute" class="on">分时</button>
+      <button data-period="day">日K</button>
+      <button data-period="week">周K</button>
+      <button data-period="month">月K</button>
+    </div>
+    <div class="chart-tools">
+      <div class="candle-info" id="candleInfo">滚轮 / 双指缩放 · 拖拽平移 · 悬停查看明细</div>
+      <span class="chart-range" id="chartRange"></span>
+      <div class="mark-filter" id="markFilterWrap" hidden>
+        <span>买卖标记</span>
+        <select id="markFilter" aria-label="买卖标记战法筛选"></select>
+      </div>
+      <div class="ma-set-wrap">
+        <button class="ma-set-btn" id="maSetBtn" aria-expanded="false">MA 设置</button>
+        <div class="ma-set-panel" id="maSetPanel"></div>
+      </div>
+      <div class="zoom-btns">
+        <button data-zoom="out" aria-label="缩小">－</button>
+        <button data-zoom="in" aria-label="放大">＋</button>
+        <button data-zoom="reset">复位</button>
+      </div>
+    </div>
+    <div class="stock-chart" id="stockChart"><div class="chart-loading">正在加载行情…</div></div>
+    <div class="stock-legend" id="stockLegend"></div>
+    <div class="stock-trades" id="stockTrades"></div>
+  </div>
+</div>
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/vendor/icons.js?v=3"></script>
+<script src="/app.js?v=24"></script>
+<script src="/views.js?v=111"></script>
+</body>
+</html>

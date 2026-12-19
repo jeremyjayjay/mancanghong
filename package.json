@@ -1,0 +1,13 @@
+{
+  "name": "quantum-ai-research",
+  "version": "2.0.0",
+  "private": true,
+  "description": "AI 投研量化系统：行情采集、战法引擎、政策新闻情报",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
