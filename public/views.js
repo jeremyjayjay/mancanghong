@@ -3468,7 +3468,7 @@ function liveReviewView() {
     <div class="live-stats">
       ${stat('平仓笔数', st.closedCount)}
       ${stat('胜率', st.winRate == null ? '--' : `${n2(st.winRate)}%`, st.winRate >= 50 ? 'up' : 'down')}
-      ${stat('盈亏比', st.profitFactor == null ? '∞' : n2(st.profitFactor), st.profitFactor >= 1.5 ? 'up' : 'down')}
+      ${stat('盈亏比（按金额）', st.profitFactor == null ? '∞' : n2(st.profitFactor), st.profitFactor >= 1.5 ? 'up' : 'down')}
       ${stat('每笔期望', signed(st.expectancy), cls(st.expectancy))}
       ${stat('已实现盈亏', signed(st.realized), cls(st.realized))}
       ${stat('平均盈利', `${pctTxt(st.avgWinPct)}`, cls(st.avgWinPct))}
@@ -3477,6 +3477,17 @@ function liveReviewView() {
       ${stat('最大亏损', `${pctTxt(st.maxLoss)}`, 'down')}
       ${stat('平均持有（盈/亏）', `${n2(st.avgHoldWin)} / ${n2(st.avgHoldLoss)} 天`)}
     </div>
+  </div>
+  <div class="card mt">
+    <div class="card-h">
+      <div><div class="card-t">AI 深度复盘</div>
+        <div class="card-s">大模型只解读账本数据，不预测行情、不推荐个股</div></div>
+      <button class="btn sm primary" data-ai-review="1" ${S.aiLoading ? 'disabled' : ''}>${S.aiLoading ? '生成中…' : '生成 AI 复盘'}</button>
+    </div>
+    ${S.aiReview
+      ? `<div class="live-ai">${mdLite(S.aiReview.text)}</div>
+         <div class="live-ai-foot">${esc(S.aiReview.model)} · ${esc(S.aiReview.range ? S.aiReview.range.label : '')} · 生成于 ${esc((S.aiReview.generatedAt || '').slice(11, 16))}</div>`
+      : `<div class="empty">${S.aiLoading ? '模型正在阅读本期账本，约需 10-30 秒…' : '点击右上角按钮，让模型结合本期统计与逐笔明细给出复盘解读'}</div>`}
   </div>
   <div class="grid g2 mt">
     <div class="card">
@@ -3508,6 +3519,53 @@ function liveReviewView() {
   </div>`;
 }
 
+// 极简 Markdown 渲染：只处理标题、列表和加粗，避免引入第三方库
+function mdLite(text) {
+  const esc_ = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const out = [];
+  let inList = false;
+  const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const bold = (s) => s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    if (/^#{2,4}\s+/.test(line)) {
+      closeList();
+      out.push(`<h4 class="live-ai-h">${bold(esc_(line.replace(/^#{2,4}\s+/, '')))}</h4>`);
+      continue;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      if (!inList) { out.push('<ul class="live-ai-ul">'); inList = true; }
+      out.push(`<li>${bold(esc_(line.replace(/^[-*]\s+/, '')))}</li>`);
+      continue;
+    }
+    closeList();
+    out.push(`<p>${bold(esc_(line))}</p>`);
+  }
+  closeList();
+  return out.join('');
+}
+
+async function loadAiReview() {
+  S.aiLoading = true;
+  S.aiReview = null;
+  render();
+  try {
+    const body = { period: S.reviewPeriod };
+    if (S.reviewDate) body.date = S.reviewDate;
+    S.aiReview = await liveReq('/api/live/review/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    S.aiLoading = false;
+    render();
+  }
+}
+
 async function liveReq(path, options) {
   const res = await fetch(path, options);
   const json = await res.json().catch(() => ({}));
@@ -3527,8 +3585,9 @@ async function liveReload() {
 }
 
 async function loadReview(period, silent) {
+  if (period && period !== S.reviewPeriod) S.aiReview = null;
   S.reviewPeriod = period || 'week';
-  if (!silent) { S.review = null; render(); }
+  if (!silent) { S.review = null; S.aiReview = null; render(); }
   S.reviewLoading = true;
   try {
     const q = new URLSearchParams({ period: S.reviewPeriod });
@@ -3636,6 +3695,10 @@ document.addEventListener('click', async (e) => {
   }
   if (e.target.closest('[data-review-reload]')) {
     await loadReview(S.reviewPeriod);
+    return;
+  }
+  if (e.target.closest('[data-ai-review]')) {
+    if (!S.aiLoading) await loadAiReview();
     return;
   }
   if (e.target.closest('[data-live-add]')) {

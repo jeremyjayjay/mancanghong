@@ -3,6 +3,19 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+
+// 读取项目根目录 .env（已在 .gitignore，不会进仓库），供本机配置大模型密钥等
+try {
+  const envFile = path.join(__dirname, '.env');
+  if (fs.existsSync(envFile)) {
+    for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+      const kv = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)$/);
+      if (kv && !process.env[kv[1]]) process.env[kv[1]] = kv[2].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+} catch (err) {
+  console.warn('[env] .env 读取失败：', err.message);
+}
 const { start, manualRefresh, STRATEGY_DEFS } = require('./src/pipeline');
 const { stockDetail } = require('./src/sources/detail');
 const { getPulse } = require('./src/sources/pulse');
@@ -184,6 +197,14 @@ async function handleApi(req, res, url) {
     const period = url.searchParams.get('period') || 'week';
     const date = url.searchParams.get('date') || '';
     return sendJson(res, 200, live.review(period, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined));
+  }
+  if (req.method === 'POST' && p === '/api/live/review/ai') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, await live.aiReview(body.period, body.date));
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
   }
   if (req.method === 'POST' && p === '/api/live/prices') {
     const db = live.load();

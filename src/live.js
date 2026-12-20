@@ -15,6 +15,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { fetchQuotes } = require('./sources/market');
+const llm = require('./llm');
 
 // 本机运行时落在项目 data/ 便于长期保存；部署后包内只读，自动退到 TMPDIR
 function resolveDataDir() {
@@ -483,6 +484,85 @@ function review(period = 'week', date = bjToday()) {
   };
 }
 
+// —— 大模型复盘解读 ——
+// 规则引擎只负责算事实，模型只负责把事实讲成人话，禁止模型自行推断或编造
+const AI_SYSTEM = [
+  '你是一名严谨的 A 股实盘交易教练，负责复盘用户真实发生过的交易。',
+  '硬性要求：',
+  '1. 只能使用给定数据，禁止编造未提供的交易、价格、盈亏或行情；',
+  '2. 数据不足时直接指出缺什么，不要猜测；',
+  '3. 每条结论都要带具体数字依据（笔数、百分比、天数）；',
+  '4. 不预测后市、不推荐个股、不给具体买卖点位，只复盘已发生的行为；',
+  '5. 语气直接，只说问题，不写空泛鼓励。',
+  '输出格式：Markdown，严格四段，标题依次为',
+  '## 一句话结论',
+  '## 做对了什么',
+  '## 做错了什么',
+  '## 下个周期怎么改',
+  '每段 2-4 条，每条以「- 」开头独占一行；全文 600 字以内。'
+].join('\n');
+
+function aiEnabled() {
+  return llm.enabled();
+}
+
+async function aiReview(period = 'week', date) {
+  const report = review(period, date);
+  const s = report.stats;
+  const payload = {
+    周期: report.range.label,
+    区间: `${report.range.from} 至 ${report.range.to}`,
+    规则引擎初判: { 纪律评分: report.score, 等级: report.grade },
+    统计: {
+      平仓笔数: s.closedCount,
+      本期新开: s.openedCount,
+      胜率: s.winRate,
+      盈亏比_按金额: s.profitFactor,
+      每笔期望: s.expectancy,
+      已实现盈亏: s.realized,
+      平均盈利: s.avgWinPct,
+      平均亏损: s.avgLossPct,
+      盈利单平均持有天数: s.avgHoldWin,
+      亏损单平均持有天数: s.avgHoldLoss,
+      最大单笔盈利: s.maxWin,
+      最大单笔亏损: s.maxLoss,
+      单票最大仓位占比: s.maxPositionPct,
+      未设止损笔数: s.noStopCount,
+      账本总笔数: s.totalCount
+    },
+    账户: report.account,
+    平仓明细: report.closed.slice(0, 30).map((x) => ({
+      标的: x.name || x.code,
+      买入日: x.buyDate,
+      买入价: x.buyPrice,
+      卖出日: x.sellDate,
+      卖出价: x.sellPrice,
+      股数: x.shares,
+      盈亏: x.pnl,
+      收益率: x.pnlPct,
+      持有天数: x.holdDays,
+      止损价: x.planStop || null,
+      战法: x.strategy || '',
+      买入理由: x.reason || ''
+    })),
+    当前持仓: report.holdings,
+    规则引擎提示: {
+      识别到的正向动作: report.right.map((x) => x.title),
+      识别到的问题: report.wrong.map((x) => x.title)
+    }
+  };
+
+  const res = await llm.chat(
+    [
+      { role: 'system', content: AI_SYSTEM },
+      { role: 'user', content: `以下是我这一期的实盘账本数据，请复盘：\n${JSON.stringify(payload, null, 2)}` }
+    ],
+    { maxTokens: 4000 }
+  );
+
+  return { ...res, period: report.period, range: report.range, generatedAt: new Date().toISOString() };
+}
+
 module.exports = {
   load,
   save,
@@ -493,6 +573,8 @@ module.exports = {
   removePosition,
   updateAccount,
   review,
+  aiReview,
+  aiEnabled,
   computePosition,
   summarize,
   normCode

@@ -18,6 +18,7 @@ const S = {
   poolTab: 'action', poolPage: 1, poolPageSize: 12, miniCache: new Map(), rulesOpen: new Set(),
   tradeRange: 'all', tradeStrategy: 'all', tradeSort: {},
   live: null, liveTab: 'positions', reviewPeriod: 'week', review: null, reviewLoading: false,
+  aiReview: null, aiLoading: false,
   lastUpdated: null, signalsUpdatedAt: null, loading: false
 };
 

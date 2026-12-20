@@ -928,3 +928,10 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .live-item-d{font-size:13px;color:#9fb0c7;margin-top:2px;line-height:1.55}
 @media(max-width:760px){.live-kpis{grid-template-columns:repeat(2,1fr)}}
 .live-warn{margin:0 18px 16px;padding:9px 12px;border-radius:8px;border:1px solid rgba(245,165,36,.3);background:rgba(245,165,36,.08);color:#fbbf24;font-size:13px}
+.live-ai{padding:4px 18px 8px;font-size:13.5px;line-height:1.75;color:var(--txt2,#c9d1d9)}
+.live-ai-h{margin:14px 0 6px;font-size:13px;font-weight:600;color:var(--txt,#e6edf3);letter-spacing:.02em}
+.live-ai-ul{margin:0;padding-left:18px}
+.live-ai-ul li{margin:3px 0}
+.live-ai p{margin:6px 0}
+.live-ai strong{color:var(--txt,#e6edf3)}
+.live-ai-foot{padding:8px 18px 14px;font-size:11.5px;color:var(--txt3,#8b949e);border-top:1px solid rgba(255,255,255,.06);margin-top:6px}
