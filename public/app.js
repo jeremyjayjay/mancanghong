@@ -86,6 +86,26 @@ function renderTop() {
     ? `最近采集 <b>${hhmm(m.updatedAt)}</b><br>周期 ${Math.round((m.intervalMs || 600000) / 60000)} 分钟 · 已运行 ${(m.pipeline && m.pipeline.cycles) || 0} 轮`
     : '正在建立数据链路…';
   renderEmoBar();
+  renderMarketStrip();
+}
+
+// 顶栏关键数据：涨跌家数 / 涨停跌停 / 两市成交额
+function renderMarketStrip() {
+  const p = (S.sentiment && S.sentiment.panel) || {};
+  const ser = Array.isArray(S.sentimentSeries) ? S.sentimentSeries[S.sentimentSeries.length - 1] : null;
+  const b = S.pulseBreadth || p.marketBreadth || (ser && ser.up != null ? ser : null); // 优先用全市场涨跌分布
+  const set = (id, v) => { const el = $('#' + id); if (el) el.textContent = v == null ? '--' : v; };
+  set('msUp', b ? b.up : null);
+  set('msDown', b ? b.down : null);
+  set('msZt', p.zt);
+  set('msDt', p.dt);
+  const amt = S.pulseAmount;
+  const el = $('#msAmt');
+  if (el) {
+    if (!(amt > 0)) el.textContent = '--';
+    else if (amt >= 1e12) el.textContent = (amt / 1e12).toFixed(2) + ' 万亿';
+    else el.textContent = Math.round(amt / 1e8) + ' 亿';
+  }
 }
 
 // 全局情绪周期头部（固定在主 header 下方）：阶段 / 趋势 / 结论 / 情绪指数 / 建议仓位

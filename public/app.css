@@ -793,6 +793,15 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   pointer-events:auto;border-radius:4px}
 .kline-tip .kt-close:hover{background:#16233a;color:#e6edf7}
 .top-stack[hidden]{display:none}
+/* 顶栏关键市场数据：涨跌家数 / 涨跌停 / 成交额 */
+.mkt-strip{display:flex;align-items:center;gap:13px;padding:0 6px;min-width:0}
+.ms-item{display:flex;align-items:baseline;gap:5px;white-space:nowrap}
+.ms-item i{font-style:normal;font-size:12px;color:var(--dim,#7d8da3)}
+.ms-item b{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.ms-item b.up{color:#f4525f}
+.ms-item b.down{color:#12b886}
+.ms-div{width:1px;height:15px;background:var(--line,#1b2637);flex:0 0 auto}
+@media (max-width:1180px){.mkt-strip{display:none}}
 /* 挂单悬浮卡关闭按钮：浮窗本身不接收指针，只有按钮可点 */
 .hover-close{position:absolute;top:4px;right:6px;width:22px;height:22px;padding:0;
   border:0;border-radius:4px;background:transparent;color:#94a3b8;font-size:16px;line-height:20px;

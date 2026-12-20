@@ -1535,6 +1535,9 @@ async function loadPulse() {
   try {
     const p = await api('/api/pulse');
     renderPulse(p);
+    S.pulseAmount = p && p.amount ? p.amount.total : null;
+    S.pulseBreadth = p && p.breadth ? p.breadth : null;
+    if (typeof renderMarketStrip === 'function') renderMarketStrip();
   } catch (err) {
     $('#pulseSub').textContent = '大盘脉冲暂不可用，10 秒后自动重试';
   }

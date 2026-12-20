@@ -2,6 +2,28 @@
 
 const { fetchQuotes, fetchKlineWithFallback } = require('./market');
 const { fetchMinute } = require('./detail');
+const { fetchText } = require('../http');
+
+// 全市场涨跌家数：东财涨跌分布（一次请求拿到全部区间桶），负数为跌、正数为涨、0 为平
+async function fetchBreadth() {
+  const url = 'https://push2ex.eastmoney.com/getTopicZDFenBu?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt';
+  const j = JSON.parse(await fetchText(url, { referer: 'https://quote.eastmoney.com/' }));
+  const buckets = (j && j.data && j.data.fenbu) || [];
+  let up = 0;
+  let down = 0;
+  let flat = 0;
+  for (const b of buckets) {
+    for (const [k, v] of Object.entries(b)) {
+      const n = Number(k);
+      const c = Number(v) || 0;
+      if (n > 0) up += c;
+      else if (n < 0) down += c;
+      else flat += c;
+    }
+  }
+  if (!up && !down) return null;
+  return { up, down, flat, date: j && j.data && j.data.qdate ? String(j.data.qdate) : null };
+}
 
 let dayCache = { at: 0, rows: [] };
 let cache = { at: 0, data: null };
@@ -58,11 +80,12 @@ function ma(closes, n) {
 async function getPulse() {
   if (cache.data && Date.now() - cache.at < PULSE_TTL) return cache.data;
 
-  const [quotes, dayRows, minSh, minSz] = await Promise.all([
+  const [quotes, dayRows, minSh, minSz, breadth] = await Promise.all([
     fetchQuotes(['sh000001', 'sz399001']),
     getDayRows().catch(() => []),
     fetchMinute('sh000001').catch(() => null),
-    fetchMinute('sz399001').catch(() => null)
+    fetchMinute('sz399001').catch(() => null),
+    fetchBreadth().catch(() => null)
   ]);
   const sh = quotes.get('sh000001');
   const sz = quotes.get('sz399001');
@@ -127,7 +150,8 @@ async function getPulse() {
       series: lastN,
       window: lastN.length
     },
-    ma: { price: Number(price.toFixed(2)), lines, alerts }
+    ma: { price: Number(price.toFixed(2)), lines, alerts },
+    breadth
   };
   cache = { at: Date.now(), data };
   return data;
