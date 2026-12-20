@@ -302,50 +302,114 @@ document.addEventListener('mouseout', (e) => {
   if (hoverSuppressed === el) hoverSuppressed = null;
 });
 
-// —— 卖出点变化检测：持仓的动态止盈线/破位线变动 → 高亮 + 弹窗 ——
-function sellLineMap() {
-  const t = S.trades || {};
-  const m = new Map();
-  for (const a of (t.accounts || [])) {
-    for (const x of (a.holdings || [])) {
-      const line = x.trailLine != null && x.trailLine > 0 ? x.trailLine : (x.actionLow != null ? x.actionLow : null);
-      m.set(normCode(x.code), line != null ? Number(line).toFixed(2) : null);
-    }
-  }
-  return m;
+// —— 移动止盈线盘中上移：只升不降的止盈线会随「买入后已收盘K线的最高价」刷新而抬高 ——
+// 上移后的价位与盘前预设计的价位不同，必须及时告知，否则券商条件单还挂在旧价位上形同虚设。
+// 判定：同一笔持仓（code + buyDate）止盈线高于「已提醒过的最高值」才提醒，回落后再涨不重复提醒。
+const TRAIL_SEEN_KEY = 'qai_trail_seen_v1';   // 各持仓已提醒到的最新止盈线
+const TRAIL_EVENT_KEY = 'qai_trail_events_v1'; // 上移事件流水（进右上角消息中心，已读沿用 alert read）
+
+function readStore(key, fallback) {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (err) { return fallback; }
 }
-function sellLineChanged(code) { return !!(S.sellChanged && S.sellChanged.has(code)); }
-function popupSellChange(codes) {
-  if (document.getElementById('sigModal')) return;
-  const t = S.trades || {};
-  const rows = [];
-  for (const c of codes) {
-    for (const a of (t.accounts || [])) {
-      for (const x of (a.holdings || [])) {
-        if (normCode(x.code) !== c) continue;
-        const trail = x.trailLine != null && x.trailLine > 0 ? x.trailLine : null;
-        const line = trail != null ? trail : x.actionLow;
-        rows.push(`<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #1e293b">
-          <div style="font-weight:600;color:#e2e8f0">${esc(x.name)} <span style="font-size:11px;color:#94a3b8">${esc(String(x.code).toUpperCase())}</span></div>
-          <div style="text-align:right;font-size:12px;color:#cbd5e1">${trail != null ? '<span style="color:#fbbf24"><b>卖出理由</b>：由 <b>移动止盈</b> 条件触发，触发价' : '<span style="color:#fb7185"><b>卖出理由</b>：由 <b>破位止损</b> 条件触发，触发价'} <b class="num">${n2(line)}</b></span></div>
-        </div>`);
+function writeStore(key, v) {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch (err) { /* 本地存储不可用时忽略 */ }
+}
+function trailEvents() { return readStore(TRAIL_EVENT_KEY, []); }
+
+// 当前持仓的止盈线快照（同一标的可能出现在多个时间档账户，取止盈线最高的那条）
+function trailHoldings() {
+  const m = new Map();
+  for (const a of ((S.trades && S.trades.accounts) || [])) {
+    for (const x of (a.holdings || [])) {
+      const line = x.trailLine != null && Number(x.trailLine) > 0 ? Number(x.trailLine) : null;
+      const code = normCode(x.code);
+      const prev = m.get(code);
+      if (!prev || (line != null && (prev.trailLine == null || line > prev.trailLine))) {
+        m.set(code, {
+          code,
+          name: x.name,
+          buyDate: x.buyDate || '',
+          trailLine: line,
+          peakPct: Number(x.peakPct) || 0,
+          marketPrice: x.marketPrice != null ? Number(x.marketPrice) : null,
+          pnlPct: x.pnlPct != null ? Number(x.pnlPct) : null,
+          strategyName: a.name || x.strategyName || ''
+        });
       }
     }
   }
-  if (!rows.length) return;
+  return [...m.values()];
+}
+
+function sellLineChanged(code) { return !!(S.sellChanged && S.sellChanged.has(code)); }
+
+function syncTrailLine() {
+  const list = trailHoldings();
+  const seen = readStore(TRAIL_SEEN_KEY, {});
+  const fresh = [];
+  const now = new Date().toISOString();
+  for (const h of list) {
+    if (h.trailLine == null) continue;
+    const rec = seen[h.code];
+    // 新持仓 / 换过股：只记基准，不提醒（避免首次加载刷屏）
+    if (!rec || rec.buyDate !== h.buyDate) { seen[h.code] = { buyDate: h.buyDate, line: h.trailLine }; continue; }
+    if (h.trailLine > rec.line + 0.004) {
+      fresh.push({
+        id: `trail:${h.code}:${h.buyDate}:${n2(h.trailLine)}`,
+        time: now,
+        code: h.code,
+        name: h.name,
+        from: rec.line,
+        to: h.trailLine,
+        peakPct: h.peakPct,
+        price: h.marketPrice,
+        pnlPct: h.pnlPct,
+        strategyName: h.strategyName
+      });
+      seen[h.code] = { buyDate: h.buyDate, line: h.trailLine };
+    }
+  }
+  const live = new Set(list.map((h) => h.code));
+  for (const code of Object.keys(seen)) if (!live.has(code)) delete seen[code];
+  writeStore(TRAIL_SEEN_KEY, seen);
+  if (!fresh.length) return false;
+  const events = trailEvents();
+  const known = new Set(events.map((e) => e.id));
+  for (const e of fresh) if (!known.has(e.id)) events.push(e);
+  events.sort((a, b) => String(b.time).localeCompare(String(a.time)));
+  writeStore(TRAIL_EVENT_KEY, events.slice(0, 60));
+  S.sellChanged = new Set(fresh.map((e) => e.code));
+  toast(`移动止盈线上移：${fresh.map((e) => `${e.name} ${n2(e.from)}→${n2(e.to)}`).join('、')}`);
+  popupTrailChange(fresh);
+  return true;
+}
+
+// 止盈线上移弹窗：明确告诉用户新价位，方便同步改券商条件单
+function popupTrailChange(events) {
+  if (document.getElementById('sigModal')) return; // 已有弹窗时先让位，消息中心仍留有记录
+  const rows = events.map((e) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #1e293b">
+      <div style="min-width:0">
+        <div style="font-weight:600;color:#e2e8f0">${esc(e.name)} <span style="font-size:11px;color:#94a3b8">${esc(String(e.code).toUpperCase())}</span></div>
+        <div style="font-size:12px;color:#94a3b8">理论浮盈峰值 +${n2(e.peakPct)}% · 现价 ${e.price != null ? n2(e.price) : '--'}${e.pnlPct != null ? `（${pctTxt(e.pnlPct)}）` : ''}</div>
+      </div>
+      <div style="text-align:right;white-space:nowrap">
+        <span class="tag am" style="margin:0">上移</span>
+        <div class="num" style="font-size:13px;color:#cbd5e1">${n2(e.from)} → <b style="color:#fbbf24">${n2(e.to)}</b></div>
+      </div>
+    </div>`).join('');
   const mask = document.createElement('div');
   mask.id = 'sigModal';
   mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(8,12,20,.72);display:flex;align-items:center;justify-content:center';
-  mask.innerHTML = `<div style="width:min(92vw,420px);background:#0f172a;border:1px solid #1e293b;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden">
-    <div style="padding:14px 18px;background:linear-gradient(90deg,#713f12,#854d0e);color:#fef3c7;font-weight:700">卖出点位已更新</div>
-    <div style="padding:14px 18px;max-height:52vh;overflow:auto">
-      <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px">以下持仓的防守/止盈线发生变化，请对照更新卖出挂单：</div>
-      ${rows.join('')}
+  mask.innerHTML = `<div style="width:min(92vw,440px);background:#0f172a;border:1px solid #1e293b;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden">
+    <div style="padding:14px 18px;background:linear-gradient(90deg,#4c1d95,#6d28d9);color:#ede9fe;font-weight:700">移动止盈线上移</div>
+    <div style="padding:16px 18px;max-height:54vh;overflow:auto">
+      <div style="font-size:12px;color:#cbd5e1;line-height:1.7;margin-bottom:4px">持仓盘中走强、理论浮盈峰值刷新，<b style="color:#fbbf24">止盈线已自动抬高</b>（随峰值只升不降）。请把券商盯盘条件单/卖出挂单改到新价位，否则保护位仍停留在旧价：</div>
+      ${rows}
     </div>
-    <div style="padding:0 18px 18px"><button id="sigModalOk" style="width:100%;padding:11px;border:0;border-radius:10px;background:#f59e0b;color:#04120a;font-weight:700;font-size:14px;cursor:pointer">知道了</button></div>
+    <div style="padding:0 18px 18px"><button id="sigModalOk" style="width:100%;padding:11px;border:0;border-radius:10px;background:#8b5cf6;color:#fff;font-weight:700;font-size:14px;cursor:pointer">知道了</button></div>
   </div>`;
   document.body.appendChild(mask);
-  document.getElementById('sigModalOk').onclick = () => { mask.remove(); S.sellChanged = new Set(); };
+  document.getElementById('sigModalOk').onclick = () => { mask.remove(); S.sellChanged = null; };
 }
 
 const MINI_DAYS = 40;
@@ -1609,19 +1673,8 @@ async function loadAll(silent) {
     S.dragonTheme = dragon.theme || null;
     S.trades = trades || null;
     if (live) S.live = live;
-    // 卖出点变化检测：持仓的动态止盈/破位线变动 → 高亮对应行 + 弹窗提醒
-    if (trades && trades.accounts) {
-      const cur = sellLineMap();
-      const prev = S.prevSellLines;
-      if (prev) {
-        const changed = new Set();
-        for (const [code, line] of cur) {
-          if (line != null && prev.get(code) !== line) changed.add(code);
-        }
-        if (changed.size) { S.sellChanged = changed; popupSellChange([...changed]); }
-      }
-      S.prevSellLines = cur;
-    }
+    // 移动止盈线盘中上移检测（新高确认 → 止盈线抬高）→ 高亮卖出挂单行 + 弹窗 + 消息提醒
+    syncTrailLine();
     S.alertNews = S.alertNews || (news && news.items) || [];
     S.lastUpdated = meta.updatedAt;
     S.signalsUpdatedAt = signals.scannedAt || null;
@@ -1704,6 +1757,21 @@ function buildAlerts() {
       reasonSide: 'S',
       reasonCond: sellCondName(x.exit, exitText),
       reasonPrice: x.sellPrice
+    });
+  }
+  // 移动止盈线盘中上移：新价位必须让用户看到，才能同步改券商条件单
+  for (const e of trailEvents()) {
+    out.push({
+      id: e.id,
+      type: 'trail',
+      time: e.time || '',
+      title: `移动止盈线上移 · ${e.strategyName || '持仓'}`,
+      desc: `${e.name}（${String(e.code).toUpperCase()}）止盈线 ${n2(e.from)} → ${n2(e.to)}，理论浮盈峰值 +${n2(e.peakPct)}%，现价 ${e.price != null ? n2(e.price) : '--'}${e.pnlPct != null ? `（${pctTxt(e.pnlPct)}）` : ''}；请把卖出条件单改到新价位`,
+      code: e.code,
+      name: e.name,
+      reasonSide: 'S',
+      reasonCond: '移动止盈（动态上移）',
+      reasonPrice: e.to
     });
   }
   let n = 0;
@@ -1832,7 +1900,7 @@ function renderAlertPanel() {
   if (!el) return;
   const items = S.alerts || [];
   const unread = items.filter((x) => !x.read).length;
-  const typeLabel = { action: '出手', trade: '止盈止损', news: '会议' };
+  const typeLabel = { action: '出手', trade: '止盈止损', news: '会议', trail: '止盈线' };
   el.innerHTML = `<div class="alert-h"><b>消息提醒</b><span>${unread} 条未读 / 共 ${items.length} 条</span>
       <button class="alert-mini" data-alert-read-all ${unread ? '' : 'disabled'}>全部已读</button></div>
     <div class="alert-list">${items.length ? items.map((a) => `<div class="alert-item ${a.read ? 'read' : ''} clickable" data-alert-id="${esc(a.id)}"${a.code ? ` data-stock="${esc(a.code)}" data-name="${esc(a.name || '')}"` : ''}${a.url ? ` data-url="${esc(a.url)}"` : ''}>
@@ -1889,10 +1957,11 @@ async function refreshAlerts() {
     S.signalsUpdatedAt = sig.scannedAt || S.signalsUpdatedAt;
     S.trades = trades || S.trades;
     S.alertNews = (news && news.items) || [];
+    const trailChanged = syncTrailLine(); // 盘中每 1 分钟也检测止盈线上移（原先只在整页加载时检测）
     syncAlerts();
     renderTop();
     countdown();
-    if (sigChanged && !S.loading && ['strategy', 'overview', 'trades'].includes(S.view)) render();
+    if ((sigChanged || trailChanged) && !S.loading && ['strategy', 'overview', 'trades', 'live'].includes(S.view)) render();
   } catch (err) { /* 轮询失败静默 */ }
 }
 
