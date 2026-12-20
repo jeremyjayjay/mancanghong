@@ -11,11 +11,25 @@
 //   持有天数按自然日（含买入日）计算
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { fetchQuotes } = require('./sources/market');
 
-const DATA_DIR = process.env.LIVE_DATA_DIR || path.join(__dirname, '..', 'data');
+// 本机运行时落在项目 data/ 便于长期保存；部署后包内只读，自动退到 TMPDIR
+function resolveDataDir() {
+  if (process.env.LIVE_DATA_DIR) return process.env.LIVE_DATA_DIR;
+  const local = path.join(__dirname, '..', 'data');
+  try {
+    fs.mkdirSync(local, { recursive: true });
+    fs.accessSync(local, fs.constants.W_OK);
+    return local;
+  } catch (err) {
+    return path.join(process.env.TMPDIR || os.tmpdir(), 'quantum-ai-live');
+  }
+}
+
+const DATA_DIR = resolveDataDir();
 const FILE = path.join(DATA_DIR, 'live.json');
 
 const FEE_RATE = 0.00025;  // 佣金万 2.5
