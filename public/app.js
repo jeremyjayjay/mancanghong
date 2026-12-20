@@ -12,6 +12,9 @@ const NAV = [
   { id: 'pipeline', label: '数据链路', icon: 'workflow' }
 ];
 
+/* 手机端底部导航只保留 5 个高频入口，其余仍可从总览页跳转 */
+const MOBILE_NAV = { overview: '总览', strategy: '战法', live: '实盘', trades: '模拟', intel: '情报' };
+
 const S = {
   meta: null, market: null, sectors: [], news: null, strategies: [], signals: [], sentiment: null, sentimentSeries: [], dragonPool: null, dragonTheme: null,
   view: 'overview', tier: 'ALL', dir: 'ALL', region: 'ALL', q: '', poolFocus: null, onlyHot: false, trades: null,
@@ -62,7 +65,7 @@ async function api(path, options) {
 
 function renderNav() {
   $('#nav').innerHTML = NAV.map((n) => `<button class="nav-item ${S.view === n.id ? 'active' : ''}" data-nav="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.id === 'strategy' ? `<i class="nav-dot">${S.signals.length || 0}</i>` : ''}</button>`).join('');
-  $('#mobileNav').innerHTML = NAV.map((n) => `<button class="mnav ${S.view === n.id ? 'active' : ''}" data-nav="${n.id}">${icon(n.icon)}<span>${n.label.replace('市场', '').replace('中心', '')}</span></button>`).join('');
+  $('#mobileNav').innerHTML = NAV.filter((n) => MOBILE_NAV[n.id]).map((n) => `<button class="mnav ${S.view === n.id ? 'active' : ''}" data-nav="${n.id}">${icon(n.icon)}<span>${MOBILE_NAV[n.id]}</span></button>`).join('');
   const cur = NAV.find((n) => n.id === S.view);
   $('#topTitle').textContent = cur ? cur.label : '投研终端';
 }

@@ -1045,3 +1045,49 @@ body{font-size:var(--fs-sm);line-height:1.6;
   #orderPad .grid.g2{grid-template-columns:1fr}
 }
 /* ==================== 设计系统 v2.2 结束 ==================== */
+
+/* ==================== 移动端适配 v3 ==================== */
+@media (max-width:1024px){
+  /* 页面级不再横向滚动，宽表格在自身容器内滑动 */
+  .content{overflow-x:hidden}
+  .card,.order-pane,.grid,.hero{min-width:0}
+  .st-table-wrap,.src-table-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .st-table{min-width:640px}
+
+  /* 底部导航：5 个入口，单行不换行 */
+  .mnav{font-size:12px;gap:4px;padding:6px 0;white-space:nowrap}
+  .mnav span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .mnav svg{width:20px;height:20px}
+  .mobile-nav{padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+
+  /* 顶部：标题与刷新按钮优先，其余收起 */
+  .top{height:56px;gap:10px}
+  .top-title{display:block;font-size:15px;flex:none}
+  .top .chip{font-size:12px}
+
+  /* 卡片内边距收紧，把宽度留给内容 */
+  .card-h{padding:12px 13px}
+  .content{padding:12px 12px 88px}
+  .idx-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .idx.idx-hero{grid-column:1/-1}
+  .idx-hero .idx-price{font-size:34px}
+
+  /* 标的卡：单列，避免三列挤压 */
+  .pgrid{grid-template-columns:1fr}
+
+  /* 表格内文字保持可读，靠滑动查看右侧列 */
+  .st-table{font-size:13px}
+
+  /* 长标签（如击球区逐条信号）允许换行，避免被截断 */
+  .banner .tag{white-space:normal;line-height:1.55;text-align:left;max-width:100%}
+  .tag{max-width:100%}
+}
+
+@media (max-width:640px){
+  .top-title{display:block}
+  .idx-price{font-size:19px}
+  .idx-hero .idx-price{font-size:32px}
+  .card-t{font-size:16px}
+  .emo-metrics{gap:10px;font-size:12px}
+}
+/* ==================== 移动端适配 v3 结束 ==================== */
