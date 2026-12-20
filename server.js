@@ -9,6 +9,7 @@ const { getPulse } = require('./src/sources/pulse');
 const { miniKlines } = require('./src/sources/board');
 const { fetchKlineSina, fetchMinuteKline, fetchTodayMinute } = require('./src/sources/market');
 const { state } = require('./src/store');
+const live = require('./src/live');
 
 const PORT = Number(process.env.PORT || 8000);
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -175,6 +176,53 @@ async function handleApi(req, res, url) {
     const ranges = { ...(t.accountsByRange || {}) };
     delete ranges.all;
     return sendJson(res, 200, { ...t, accountsByRange: ranges });
+  }
+  if (req.method === 'GET' && p === '/api/live') {
+    return sendJson(res, 200, await live.snapshot());
+  }
+  if (req.method === 'GET' && p === '/api/live/review') {
+    const period = url.searchParams.get('period') || 'week';
+    const date = url.searchParams.get('date') || '';
+    return sendJson(res, 200, live.review(period, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined));
+  }
+  if (req.method === 'POST' && p === '/api/live/prices') {
+    const db = live.load();
+    const r = await live.refreshPrices(db);
+    return sendJson(res, 200, { ...r, data: await live.snapshot() });
+  }
+  if (req.method === 'PATCH' && p === '/api/live/account') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, { account: live.updateAccount(body) });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+  if (p === '/api/live/positions' && req.method === 'POST') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, { item: live.addPosition(body) });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+  if (p.startsWith('/api/live/positions/')) {
+    const id = decodeURIComponent(p.split('/').pop());
+    if (req.method === 'PATCH') {
+      const body = await readBody(req);
+      try {
+        return sendJson(res, 200, { item: live.updatePosition(id, body) });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+    if (req.method === 'DELETE') {
+      try {
+        return sendJson(res, 200, { item: live.removePosition(id) });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
   }
   if (req.method === 'GET' && p.startsWith('/api/kline/')) {
     const code = p.split('/').pop().replace(/[^a-z0-9]/gi, '');

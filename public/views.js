@@ -1544,7 +1544,7 @@ function render() {
   renderTop();
   renderPulseTheme();
   countdown();
-  const map = { overview, sentiment: sentimentView, dragon: dragonView, strategy: strategiesView, intel: newsList, capital: capitalView, pipeline: pipelineView, trades: tradesView };
+  const map = { overview, sentiment: sentimentView, dragon: dragonView, strategy: strategiesView, intel: newsList, capital: capitalView, pipeline: pipelineView, trades: tradesView, live: liveView };
   $('#view').innerHTML = (map[S.view] || overview)();
   if (S.view === 'strategy') loadMiniCharts().catch(() => {});
   if (S.poolFocus && S.view === 'strategy') {
@@ -1566,10 +1566,11 @@ async function loadAll(silent) {
   if (S.loading) return;
   S.loading = true;
   try {
-    const [meta, market, sectors, news, strategies, signals, sentiment, dragon, trades] = await Promise.all([
+    const [meta, market, sectors, news, strategies, signals, sentiment, dragon, trades, live] = await Promise.all([
       api('/api/meta'), api('/api/market'), api('/api/sectors'),
       api(`/api/news?tier=${S.tier}&direction=${S.dir}&region=${S.region}&q=${encodeURIComponent(S.q)}&limit=200`),
-      api('/api/strategies'), api('/api/signals'), api('/api/sentiment'), api('/api/dragon'), api('/api/trades')
+      api('/api/strategies'), api('/api/signals'), api('/api/sentiment'), api('/api/dragon'), api('/api/trades'),
+      api('/api/live').catch(() => null)
     ]);
     S.meta = meta;
     S.market = market.market;
@@ -1583,6 +1584,7 @@ async function loadAll(silent) {
     S.dragonPool = dragon.pool || null;
     S.dragonTheme = dragon.theme || null;
     S.trades = trades || null;
+    if (live) S.live = live;
     // 卖出点变化检测：持仓的动态止盈/破位线变动 → 高亮对应行 + 弹窗提醒
     if (trades && trades.accounts) {
       const cur = sellLineMap();
@@ -3324,3 +3326,331 @@ render();
 loadPulse();
 setInterval(loadPulse, 10000);
 loadAll();
+
+/* ================= 实盘记录（手工账本 + 周期复盘） ================= */
+const LIVE_PERIODS = [['day', '每日复盘'], ['week', '每周复盘'], ['month', '每月复盘']];
+const money = (v) => `¥${Math.round(Number(v) || 0).toLocaleString('zh-CN')}`;
+const signed = (v) => `${Number(v) >= 0 ? '+' : '-'}${money(Math.abs(Number(v) || 0))}`;
+
+function liveView() {
+  const tab = S.liveTab || 'positions';
+  const tabs = `<div class="live-tabs">
+    <button class="f-chip ${tab === 'positions' ? 'on' : ''}" data-live-tab="positions">持仓与记录</button>
+    <button class="f-chip ${tab === 'review' ? 'on' : ''}" data-live-tab="review">周期复盘</button>
+  </div>`;
+  if (!S.live) return `${banner()}<div class="card"><div class="empty">实盘账本加载中…</div></div>${tabs}`;
+  return `${banner()}${liveAccountView(S.live)}${tabs}${tab === 'review' ? liveReviewView() : liveBookView(S.live)}`;
+}
+
+function liveAccountView(d) {
+  const s = d.summary || {};
+  const kpi = (label, value, tone, sub) => `<div class="live-kpi">
+    <small>${label}</small><b class="num ${tone || ''}">${value}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
+  return `<div class="card">
+    <div class="card-h">
+      <div><div class="card-t">实盘账户</div><div class="card-s">总资产 = 初始本金 + 已实现盈亏 + 净浮动盈亏（已扣双边费用）</div></div>
+      <label class="live-init">初始本金 <input type="number" step="1000" min="0" value="${Number(d.account.initialCapital) || 0}" data-live-init="1"></label>
+    </div>
+    <div class="live-kpis">
+      ${kpi('总资产', money(s.equity), '', `累计 ${pctTxt(s.returnPct)}`)}
+      ${kpi('持仓市值', money(s.marketValue), '', `${s.openCount || 0} 只在持 · 仓位 ${n2(s.positionPct)}%`)}
+      ${kpi('浮动盈亏', signed(s.unrealized), cls(s.unrealized), '含预估卖出费用')}
+      ${kpi('已实现盈亏', signed(s.realized), cls(s.realized), `${s.closedCount || 0} 笔已清仓 · 胜率 ${s.winRate == null ? '--' : `${n2(s.winRate)}%`}`)}
+      ${kpi('今日盈亏', signed(s.todayPnl), cls(s.todayPnl), '按昨收计算')}
+      ${kpi('可用现金', money(s.cash))}
+    </div>
+    ${s.cash < 0 ? `<div class="live-warn">⚠ 可用现金为负（${money(s.cash)}）：持仓成本已超过初始本金，请核对「初始本金」与各笔股数是否录入正确。</div>` : ''}
+  </div>`;
+}
+
+function liveBookView(d) {
+  const dr = S.liveDraft || {};
+  const val = (k, def) => esc(dr[k] != null ? dr[k] : (def || ''));
+  const ev = Number(d.summary && d.summary.equity) || 0;
+  const open = d.open || [];
+  const closed = d.closed || [];
+
+  const form = `<div class="card mt">
+    <div class="card-h"><div><div class="card-t">新增一笔</div><div class="card-s">代码填 6 位数字自动补市场前缀 · 卖出价留空=持仓中，填了即清仓</div></div>
+      <button class="btn sm primary" data-live-add="1">${icon('plus')}加入账本</button></div>
+    <div class="live-form">
+      <label>代码<input data-live-draft="code" value="${val('code')}" placeholder="600000" inputmode="numeric"></label>
+      <label>名称<input data-live-draft="name" value="${val('name')}" placeholder="留空自动补全"></label>
+      <label>买入日<input data-live-draft="buyDate" type="date" value="${val('buyDate', todayStr())}"></label>
+      <label>成本价<input data-live-draft="buyPrice" type="number" step="0.01" value="${val('buyPrice')}" placeholder="0.00"></label>
+      <label>股数<input data-live-draft="shares" type="number" step="100" value="${val('shares')}" placeholder="100"></label>
+      <label>止损价<input data-live-draft="planStop" type="number" step="0.01" value="${val('planStop')}" placeholder="可选"></label>
+      <label>战法<input data-live-draft="strategy" value="${val('strategy')}" placeholder="如 三阴不破阳"></label>
+      <label class="wide">买入理由<input data-live-draft="reason" value="${val('reason')}" placeholder="为什么买，复盘时对照"></label>
+    </div>
+  </div>`;
+
+  const openRows = open.map((p) => {
+    const weight = ev > 0 ? (p.marketValue / ev) * 100 : 0;
+    return `<tr>
+      <td class="live-td-name"><div class="live-nm">${esc(p.name || p.code)}</div>
+        <div class="live-cd">${esc(String(p.code).toUpperCase())}${p.strategy ? ` · ${esc(p.strategy)}` : ''}</div></td>
+      <td class="num">${esc(p.buyDate)}</td>
+      <td><input class="live-i" type="number" step="0.01" value="${n2(p.buyPrice)}" data-live-id="${p.id}" data-live-field="buyPrice"></td>
+      <td><input class="live-i sm" type="number" step="100" value="${p.shares}" data-live-id="${p.id}" data-live-field="shares"></td>
+      <td class="num">${n2(p.markPrice)}</td>
+      <td class="num">${money(p.marketValue)}</td>
+      <td class="num ${cls(p.pnl)}">${signed(p.pnl)}</td>
+      <td class="num ${cls(p.pnlPct)}">${pctTxt(p.pnlPct)}</td>
+      <td class="num">${n2(weight)}%</td>
+      <td class="num">${p.holdDays}d</td>
+      <td><input class="live-i sm" type="number" step="0.01" value="${p.planStop == null ? '' : n2(p.planStop)}" data-live-id="${p.id}" data-live-field="planStop" placeholder="未设">
+        ${p.planStop != null ? `<div class="live-risk">距 ${n2(p.stopDistPct)}% · 风险 ${money(p.riskAmount)}</div>` : ''}</td>
+      <td><input class="live-i sm" type="number" step="0.01" data-live-id="${p.id}" data-live-field="sellPrice" placeholder="清仓价"></td>
+      <td><button class="icon-btn" data-live-del="${p.id}" title="删除">${icon('x')}</button></td>
+    </tr>`;
+  }).join('');
+
+  const closedRows = closed.map((p) => `<tr>
+      <td class="live-td-name"><div class="live-nm">${esc(p.name || p.code)}</div>
+        <div class="live-cd">${esc(String(p.code).toUpperCase())}${p.strategy ? ` · ${esc(p.strategy)}` : ''}</div></td>
+      <td class="num">${esc(p.buyDate)}</td>
+      <td class="num">${n2(p.buyPrice)}</td>
+      <td class="num">${esc(p.sellDate || '--')}</td>
+      <td class="num">${n2(p.sellPrice)}</td>
+      <td class="num">${p.shares}</td>
+      <td class="num ${cls(p.pnl)}">${signed(p.pnl)}</td>
+      <td class="num ${cls(p.pnlPct)}">${pctTxt(p.pnlPct)}</td>
+      <td class="num">${p.holdDays}d</td>
+      <td><button class="icon-btn" data-live-del="${p.id}" title="删除">${icon('x')}</button></td>
+    </tr>`).join('');
+
+  return `${form}
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">持仓中 · ${open.length} 只</div>
+      <div class="card-s">成本价 / 股数 / 止损价 可直接改，失焦自动保存；卖出价填入后自动归档</div></div>
+      <button class="btn sm" data-live-refresh="1">${icon('refresh-cw')}刷新最新价</button></div>
+    ${open.length ? `<div class="live-table-wrap"><table class="st-table live-table">
+      <thead><tr><th>标的</th><th>买入日</th><th>成本价</th><th>股数</th><th>最新价</th><th>市值</th><th>浮动盈亏</th><th>收益率</th><th>仓位</th><th>持有</th><th>止损价</th><th>卖出价</th><th></th></tr></thead>
+      <tbody>${openRows}</tbody></table></div>`
+      : '<div class="empty">还没有持仓记录，用上面的表单加一笔试试</div>'}
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">已清仓 · ${closed.length} 笔</div><div class="card-s">已实现盈亏按卖出价扣双边费用计算</div></div></div>
+    ${closed.length ? `<div class="live-table-wrap"><table class="st-table live-table">
+      <thead><tr><th>标的</th><th>买入日</th><th>成本价</th><th>卖出日</th><th>卖出价</th><th>股数</th><th>已实现</th><th>收益率</th><th>持有</th><th></th></tr></thead>
+      <tbody>${closedRows}</tbody></table></div>`
+      : '<div class="empty">暂无清仓记录</div>'}
+  </div>`;
+}
+
+function liveReviewView() {
+  const period = S.reviewPeriod || 'week';
+  const head = `<div class="live-tabs">
+    ${LIVE_PERIODS.map(([k, l]) => `<button class="f-chip ${period === k ? 'on' : ''}" data-review-period="${k}">${l}</button>`).join('')}
+    <input class="live-date" type="date" value="${esc(S.reviewDate || todayStr())}" data-review-date="1">
+    <button class="btn sm" data-review-reload="1">${icon('refresh-cw')}重新生成</button>
+  </div>`;
+  const r = S.review;
+  if (!r) return `${head}<div class="card mt"><div class="empty">${S.reviewLoading ? '正在生成复盘报告…' : '正在读取账本…'}</div></div>`;
+
+  const st = r.stats || {};
+  const stat = (label, value, tone) => `<div class="live-stat"><small>${label}</small><b class="num ${tone || ''}">${value}</b></div>`;
+  const list = (arr, clsName, emptyText) => (arr && arr.length
+    ? `<div class="live-list">${arr.map((x) => `<div class="live-item ${clsName}">
+        <div class="live-item-t">${esc(x.title)}</div><div class="live-item-d">${esc(x.detail)}</div></div>`).join('')}</div>`
+    : `<div class="empty">${emptyText}</div>`);
+
+  return `${head}
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">${esc(r.range.label)} · 复盘结论</div>
+      <div class="card-s">共平仓 ${st.closedCount} 笔 · 本期新开 ${st.openedCount} 笔 · 报告由规则引擎依据账本数据生成</div></div>
+      <span class="chip ${r.score >= 85 ? 'ok' : r.score >= 55 ? 'warn' : 'err'}">${esc(r.grade)} ${r.score} 分</span></div>
+    <div class="live-score">
+      <div class="live-score-bar"><i class="${r.score >= 85 ? 'ok' : r.score >= 55 ? 'mid' : 'low'}" style="width:${r.score}%"></i></div>
+      <div class="live-score-note">纪律评分 ${r.score}/100 · 由止损执行、盈亏比、持有结构、仓位集中度等规则加权得出</div>
+    </div>
+    <div class="live-stats">
+      ${stat('平仓笔数', st.closedCount)}
+      ${stat('胜率', st.winRate == null ? '--' : `${n2(st.winRate)}%`, st.winRate >= 50 ? 'up' : 'down')}
+      ${stat('盈亏比', st.profitFactor == null ? '∞' : n2(st.profitFactor), st.profitFactor >= 1.5 ? 'up' : 'down')}
+      ${stat('每笔期望', signed(st.expectancy), cls(st.expectancy))}
+      ${stat('已实现盈亏', signed(st.realized), cls(st.realized))}
+      ${stat('平均盈利', `${pctTxt(st.avgWinPct)}`, cls(st.avgWinPct))}
+      ${stat('平均亏损', `${pctTxt(st.avgLossPct)}`, cls(st.avgLossPct))}
+      ${stat('最大盈利', `${pctTxt(st.maxWin)}`, 'up')}
+      ${stat('最大亏损', `${pctTxt(st.maxLoss)}`, 'down')}
+      ${stat('平均持有（盈/亏）', `${n2(st.avgHoldWin)} / ${n2(st.avgHoldLoss)} 天`)}
+    </div>
+  </div>
+  <div class="grid g2 mt">
+    <div class="card">
+      <div class="card-h"><div><div class="card-t">做对了什么</div><div class="card-s">可复制的动作，继续保持</div></div>
+        <span class="chip ok">${r.right.length} 条</span></div>
+      ${list(r.right, 'good', '本期没有识别到明确的正向动作，先把记录补全')}
+    </div>
+    <div class="card">
+      <div class="card-h"><div><div class="card-t">做错了什么</div><div class="card-s">按严重程度排序，逐条对照</div></div>
+        <span class="chip ${r.wrong.length ? 'err' : 'ok'}">${r.wrong.length} 条</span></div>
+      ${list(r.wrong, 'bad', '本期未发现明显问题')}
+    </div>
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">怎么改进</div><div class="card-s">针对上面的问题给出的具体动作</div></div></div>
+    ${list(r.advice, 'fix', '保持当前节奏即可')}
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">本期平仓明细</div><div class="card-s">复盘数据来源，逐笔可核对</div></div></div>
+    ${r.closed.length ? `<div class="live-table-wrap"><table class="st-table live-table">
+      <thead><tr><th>标的</th><th>买入日</th><th>成本价</th><th>卖出日</th><th>卖出价</th><th>股数</th><th>已实现</th><th>收益率</th><th>持有</th></tr></thead>
+      <tbody>${r.closed.map((p) => `<tr>
+        <td class="live-td-name"><div class="live-nm">${esc(p.name || p.code)}</div><div class="live-cd">${esc(String(p.code).toUpperCase())}</div></td>
+        <td class="num">${esc(p.buyDate)}</td><td class="num">${n2(p.buyPrice)}</td>
+        <td class="num">${esc(p.sellDate || '--')}</td><td class="num">${n2(p.sellPrice)}</td>
+        <td class="num">${p.shares}</td><td class="num ${cls(p.pnl)}">${signed(p.pnl)}</td>
+        <td class="num ${cls(p.pnlPct)}">${pctTxt(p.pnlPct)}</td><td class="num">${p.holdDays}d</td></tr>`).join('')}</tbody>
+    </table></div>` : '<div class="empty">本期没有平仓记录</div>'}
+  </div>`;
+}
+
+async function liveReq(path, options) {
+  const res = await fetch(path, options);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `接口 ${path} 返回 ${res.status}`);
+  return json;
+}
+
+async function liveReload() {
+  try {
+    S.live = await liveReq('/api/live');
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  if (S.liveTab === 'review') await loadReview(S.reviewPeriod, true);
+  else render();
+}
+
+async function loadReview(period, silent) {
+  S.reviewPeriod = period || 'week';
+  if (!silent) { S.review = null; render(); }
+  S.reviewLoading = true;
+  try {
+    const q = new URLSearchParams({ period: S.reviewPeriod });
+    if (S.reviewDate) q.set('date', S.reviewDate);
+    S.review = await liveReq(`/api/live/review?${q}`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    S.reviewLoading = false;
+    render();
+  }
+}
+
+async function addLivePosition() {
+  const dr = S.liveDraft || {};
+  if (!dr.code || !dr.buyPrice || !dr.shares) { toast('代码、成本价、股数必填'); return; }
+  try {
+    await liveReq('/api/live/positions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: dr.code, name: dr.name, buyDate: dr.buyDate, buyPrice: dr.buyPrice,
+        shares: dr.shares, planStop: dr.planStop, strategy: dr.strategy, reason: dr.reason
+      })
+    });
+    S.liveDraft = {};
+    await liveReload();
+    toast('已加入账本');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function patchLive(id, body) {
+  try {
+    await liveReq(`/api/live/positions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    S.live = await liveReq('/api/live');
+    render();
+    toast(body.sellPrice != null ? '已清仓，转入历史' : '已保存');
+  } catch (err) {
+    toast(err.message);
+    await liveReload();
+  }
+}
+
+async function deleteLive(id) {
+  try {
+    await liveReq(`/api/live/positions/${id}`, { method: 'DELETE' });
+    await liveReload();
+    toast('已删除');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+document.addEventListener('input', (e) => {
+  const d = e.target.closest('[data-live-draft]');
+  if (!d) return;
+  if (!S.liveDraft) S.liveDraft = {};
+  S.liveDraft[d.dataset.liveDraft] = d.value;
+});
+
+document.addEventListener('change', async (e) => {
+  const init = e.target.closest('[data-live-init]');
+  if (init) {
+    try {
+      await liveReq('/api/live/account', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initialCapital: Number(init.value) || 0 })
+      });
+      await liveReload();
+      toast('初始本金已更新');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const dateInp = e.target.closest('[data-review-date]');
+  if (dateInp) {
+    S.reviewDate = dateInp.value || null;
+    await loadReview(S.reviewPeriod);
+    return;
+  }
+  const field = e.target.closest('[data-live-field]');
+  if (!field) return;
+  const v = String(field.value).trim();
+  await patchLive(field.dataset.liveId, { [field.dataset.liveField]: v });
+});
+
+document.addEventListener('click', async (e) => {
+  const tab = e.target.closest('[data-live-tab]');
+  if (tab) {
+    S.liveTab = tab.dataset.liveTab;
+    render();
+    if (S.liveTab === 'review' && !S.review) await loadReview(S.reviewPeriod);
+    return;
+  }
+  const per = e.target.closest('[data-review-period]');
+  if (per) {
+    await loadReview(per.dataset.reviewPeriod);
+    return;
+  }
+  if (e.target.closest('[data-review-reload]')) {
+    await loadReview(S.reviewPeriod);
+    return;
+  }
+  if (e.target.closest('[data-live-add]')) {
+    await addLivePosition();
+    return;
+  }
+  if (e.target.closest('[data-live-refresh]')) {
+    try {
+      const r = await liveReq('/api/live/prices', { method: 'POST' });
+      S.live = r.data;
+      render();
+      toast(`已刷新 ${r.updated} 只最新价`);
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const del = e.target.closest('[data-live-del]');
+  if (del) await deleteLive(del.dataset.liveDel);
+});

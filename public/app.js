@@ -5,6 +5,7 @@ const NAV = [
   { id: 'sentiment', label: '情绪周期', icon: 'gauge' },
   { id: 'dragon', label: '龙头池', icon: 'crown' },
   { id: 'strategy', label: '战法中心', icon: 'crosshair' },
+  { id: 'live', label: '实盘记录', icon: 'target' },
   { id: 'trades', label: '模拟交易', icon: 'wallet' },
   { id: 'intel', label: '情报中心', icon: 'newspaper' },
   { id: 'capital', label: '资金板块', icon: 'bar-chart-3' },
@@ -16,6 +17,7 @@ const S = {
   view: 'overview', tier: 'ALL', dir: 'ALL', region: 'ALL', q: '', poolFocus: null, onlyHot: false, trades: null,
   poolTab: 'action', poolPage: 1, poolPageSize: 12, miniCache: new Map(), rulesOpen: new Set(),
   tradeRange: 'all', tradeStrategy: 'all', tradeSort: {},
+  live: null, liveTab: 'positions', reviewPeriod: 'week', review: null, reviewLoading: false,
   lastUpdated: null, signalsUpdatedAt: null, loading: false
 };
 
