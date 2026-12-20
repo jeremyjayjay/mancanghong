@@ -1081,6 +1081,12 @@ body{font-size:var(--fs-sm);line-height:1.6;
   /* 长标签（如击球区逐条信号）允许换行，避免被截断 */
   .banner .tag{white-space:normal;line-height:1.55;text-align:left;max-width:100%}
   .tag{max-width:100%}
+
+  /* 板块卡与均线提示：手机上改为两行显示，不再省略关键信息 */
+  .tt-sub,.tt-stocks{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
+    -webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
+  .pulse-alert{white-space:normal;line-height:1.5}
+  .alert-new{font-size:11px}
 }
 
 @media (max-width:640px){
