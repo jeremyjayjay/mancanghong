@@ -991,3 +991,57 @@ body{font-size:var(--fs-sm);line-height:1.6;
   .idx-hero .idx-price{font-size:34px}
 }
 /* ==================== 设计系统 v2 结束 ==================== */
+
+/* ==================== 设计系统 v2.1 · 内页对齐 ==================== */
+/* 1) 主按钮恢复正文字号，小按钮保持紧凑 */
+.btn{font-size:var(--fs-sm)}
+.btn.sm{font-size:var(--fs-xs)}
+
+/* 2) 辅助文字统一 13px：原来散落在 11 / 11.5 / 12 / 12.5 四档 */
+.brand-s,.emo-k,.emo-max,.op-grid small,.pos-ladder,.heavy-note,.tt-sub,.tt-meta,.tt-stocks,
+.macro-temp small,.t4-h,.t4-note,.sm-item,.ev-head,.ev-row,.stage small,.temp-scale,.temp-note,
+.stop-tip,.reason-mini,.theme-strength small,.trade-filter .trade-scope,.fold-note>summary,
+.card-s,.pager-select,.search input{font-size:var(--fs-xs)}
+.emo-k i,.tt-score small,.pos-step i,.emo-bar .tag,.trade-reason-box.compact{font-size:12.5px}
+.trade-reason-box{font-size:var(--fs-xs)}
+.emo-metrics .sp-go{font-size:var(--fs-xs)}
+
+/* 3) 表格：行高与字号上调，斑马纹改为分隔线 */
+.src-table{font-size:var(--fs-sm)}
+.src-table th{font-size:var(--fs-xs);color:var(--dim);background:#0a121d;font-weight:600;padding-left:12px;padding-right:12px}
+.src-table td{padding:10px 12px;border-top:1px solid #16212f}
+/* 列较多时允许表格自身横向滚动，避免把整页撑宽 */
+.card:has(>.src-table){overflow-x:auto}
+
+/* 4) 标的卡（战法中心 / 龙头池）：字号与原型对齐 */
+.pcard{padding:15px;border-radius:var(--r)}
+.pcard-name{font-size:16px}
+.pcard-name span{font-size:var(--fs-xs)}
+.pcard-score{width:44px;height:36px;font-size:var(--fs-md)}
+.pcard-quote b{font-size:20px}
+.pcard-quote span{font-size:var(--fs-xs)}
+.pcard-foot{font-size:12.5px;color:var(--dim)}
+.pcard .tag,.tag{font-size:12.5px}
+
+/* 5) 情绪条与阶段标签略微放大，避免被当作注释 */
+.emo-k{letter-spacing:1.1px}
+
+/* 6) 兜底：把所有 10~11.5px 的角标/注脚抬到 12.5px 下限，消除不可读字号 */
+.emo-bar .tag,.emo-max,.pos-step i,.tt-sub,.tt-stocks,.tt-score small,.t4-note,
+.st-rules>summary:before,.trade-reason-box.compact,.trade-reason-detail,.reason-mini,
+.theme-strength small,.ts-idx,.ts-code,.pt-row span:last-child,.pt-rank,
+.pool-scan.winrate i,.alert-badge,.alert-type,.alert-time,.alert-f,.st-g-arrow,
+.fold-note>summary:before,.ma-set-h span,.skip-detail summary::after,.skip-list,
+.src-table th[data-ts] .si,.live-risk,.live-ai-foot{font-size:12.5px}
+/* ==================== 设计系统 v2.1 结束 ==================== */
+
+/* ==================== 设计系统 v2.2 · 表格与双栏 ==================== */
+/* 表格字号上调；窄屏下双栏改单栏，避免 7 列表格被挤压出横向滚动 */
+.st-table{font-size:13.5px}
+.st-table th{color:var(--dim);font-weight:600;background:#0a121d}
+.st-table td{border-top:1px solid #16212f}
+.st-table-wrap{max-width:100%}
+@media (max-width:1500px){
+  #orderPad .grid.g2{grid-template-columns:1fr}
+}
+/* ==================== 设计系统 v2.2 结束 ==================== */
