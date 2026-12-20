@@ -188,8 +188,8 @@ function overview() {
   const topNews = [...((S.news && S.news.items) || [])].sort((a, b) => (b.tier === 'A') - (a.tier === 'A')).slice(0, 4);
   const sig = S.signals.slice(0, 4);
 
-  const idxCards = (m.indices || []).map((i) => `
-    <div class="idx">
+  const idxCards = (m.indices || []).map((i, n) => `
+    <div class="idx${n === 0 ? ' idx-hero' : ''}">
       <div class="idx-name">${esc(i.name)}</div>
       <div class="idx-price num">${n2(i.price)}</div>
       <div class="idx-pct num ${cls(i.changePct)}">${pctTxt(i.changePct)}</div>
