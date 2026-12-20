@@ -227,16 +227,22 @@ const poolRefreshTip = (st, pool) => st && st.id === 'sanyin' ? '盘中 1 分钟
 // —— 挂单行 hover 浮窗：鼠标移上去显示 mini K 线 + 买卖点线 + 理由 ——
 let hoverCard = null;
 let hoverAnchor = null;
-function hideHoverCard() { if (hoverCard) { hoverCard.remove(); hoverCard = null; } hoverAnchor = null; }
+let hoverTimer = null; // 延迟弹出计时器（避免指针扫过就弹窗挡住 K 线）
+let hoverSuppressed = null; // 用户点 × 关闭后，指针离开该行前不再弹出
+function hideHoverCard() { clearTimeout(hoverTimer); if (hoverCard) { hoverCard.remove(); hoverCard = null; } hoverAnchor = null; }
 async function showHoverCard(anchor, cfg, mx, my) {
   hideHoverCard();
   hoverAnchor = anchor;
   const rect = anchor.getBoundingClientRect();
   const card = document.createElement('div');
   card.style.cssText = 'position:fixed;z-index:9997;width:330px;background:#1b2a44;border:1px solid #4a648c;border-radius:12px;box-shadow:0 0 0 2px rgba(8,13,24,.92),0 18px 44px rgba(0,0,0,.78);padding:12px;pointer-events:none';
-  card.innerHTML = `<div style="font-size:13px;font-weight:700;color:#f1f5f9;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid #2f415f">${esc(cfg.title)}</div><div style="color:#7b8aa5;font-size:12px">加载 K 线…</div>`;
+  card.innerHTML = `<button class="hover-close" type="button" aria-label="关闭">×</button><div style="font-size:13px;font-weight:700;color:#f1f5f9;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid #2f415f">${esc(cfg.title)}</div><div style="color:#7b8aa5;font-size:12px">加载 K 线…</div>`;
   document.body.appendChild(card);
   hoverCard = card;
+  card.querySelector('.hover-close').addEventListener('click', () => {
+    hoverSuppressed = anchor;
+    hideHoverCard();
+  });
   const cw = 330, ch = 340;
   const place = () => {
     const h = card.offsetHeight || ch;
@@ -262,26 +268,38 @@ async function showHoverCard(anchor, cfg, mx, my) {
   if (hoverCard !== card) return; // 期间已移开/换行
   const linesHtml = (cfg.lines || []).map((L) => `<div style="display:flex;gap:6px;align-items:baseline;font-size:11px;color:#cbd5e1;margin-top:4px;line-height:1.5"><i style="width:10px;height:2px;background:${L.color};display:inline-block;flex:0 0 auto;transform:translateY(-2px)"></i><span><b>${esc(L.label)} ${n2(L.price)}</b>${L.reason ? ` <span style="color:#94a3b8">· ${esc(L.reason)}</span>` : ''}</span></div>`).join('');
   const reasonsHtml = (cfg.reasons || []).map((r) => tradeReasonHtml(r.side, r.cond, r.price, r.detail, true)).join('');
-  card.innerHTML = `<div style="font-size:13px;font-weight:700;color:#e2e8f0;margin-bottom:4px">${esc(cfg.title)}</div>`
+  card.innerHTML = `<button class="hover-close" type="button" aria-label="关闭">×</button><div style="font-size:13px;font-weight:700;color:#e2e8f0;margin-bottom:4px">${esc(cfg.title)}</div>`
     + miniCandleSvg(rows, cfg.lines)
     + reasonsHtml
     + linesHtml
     + (cfg.reason ? `<div style="font-size:11px;color:#94a3b8;margin-top:6px;line-height:1.6;border-top:1px solid #263652;padding-top:6px">${esc(cfg.reason)}</div>` : '');
+  card.querySelector('.hover-close').addEventListener('click', () => {
+    hoverSuppressed = anchor;
+    hideHoverCard();
+  });
   place();
 }
 
-// 挂单行 hover 事件委托（mouseover 冒泡）
+// 挂单行 hover 事件委托（mouseover 冒泡）：停留 320ms 才弹出，触屏设备不弹
 document.addEventListener('mouseover', (e) => {
   const el = e.target.closest('[data-hover]');
   if (!el) return;
   if (hoverAnchor === el) return;
-  try { showHoverCard(el, JSON.parse(el.dataset.hover), e.clientX, e.clientY); } catch (err) { /* 忽略解析失败 */ }
+  if (hoverSuppressed === el) return;
+  if (window.matchMedia('(hover: none)').matches) return; // 触屏：避免弹窗盖住 K 线
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => {
+    if (hoverAnchor === el || hoverSuppressed === el) return;
+    try { showHoverCard(el, JSON.parse(el.dataset.hover), null, null); } catch (err) { /* 忽略解析失败 */ }
+  }, 320);
 });
 document.addEventListener('mouseout', (e) => {
   const el = e.target.closest('[data-hover]');
   if (!el) return;
   if (el.contains(e.relatedTarget)) return;
   if (hoverAnchor === el) hideHoverCard();
+  else clearTimeout(hoverTimer);
+  if (hoverSuppressed === el) hoverSuppressed = null;
 });
 
 // —— 卖出点变化检测：持仓的动态止盈线/破位线变动 → 高亮 + 弹窗 ——
@@ -1546,6 +1564,9 @@ function render() {
   countdown();
   const map = { overview, sentiment: sentimentView, dragon: dragonView, strategy: strategiesView, intel: newsList, capital: capitalView, pipeline: pipelineView, trades: tradesView, live: liveView };
   $('#view').innerHTML = (map[S.view] || overview)();
+  // 情绪周期 + 板块量能信息带只在市场总览展示，其他页面不占用顶部视野
+  const topStack = document.querySelector('.top-stack');
+  if (topStack) topStack.hidden = S.view !== 'overview';
   if (S.view === 'strategy') loadMiniCharts().catch(() => {});
   if (S.poolFocus && S.view === 'strategy') {
     const el = document.getElementById('poolSection');
@@ -1962,6 +1983,9 @@ let lwcMarkStrategy = 'all'; // 买卖标记战法筛选：'all' 或某战法名
 let lwcMarkRefStrategy = null; // 入口信号所属战法（用于筛选时同步过滤「参考大阳」）
 let lwcTradeHoverCleanup = null; // 买卖点悬停 tooltip 的清理函数
 let lwcFloatShares = null; // 流通股本（按当前流通市值 / 现价估算），用于十字光标换手率
+let klineTipTimer = null; // 十字光标弹框的延迟显示计时器
+let klineTipKey = null; // 上一次指针所在的 K 线，用于判断是否换了标的
+let klineTipClosed = false; // 用户点 × 关闭后，本次图表不再自动弹出
 
 const CHART_OPTS = {
   layout: { background: { type: 'solid', color: '#08101c' }, textColor: '#9db0c8', fontSize: 12, attributionLogo: false },
@@ -2087,7 +2111,7 @@ function setCandleInfo(text, o, point) {
   }
   if (o.close == null) {
     el.innerHTML = `<b>${esc(lwcTimeToText(o.time))}</b>价格 ${n2(o.value)}`;
-    showMinuteTip(o, point);
+    scheduleKlineTip(o, point);
     return;
   }
   // 涨跌幅按「收盘 vs 昨收」计算；首根K线无昨收时不臆造涨跌幅，显示 --
@@ -2099,7 +2123,35 @@ function setCandleInfo(text, o, point) {
   const vol = lwcVolMap.get(key);
   el.innerHTML = `<b>${esc(lwcTimeToText(o.time))}</b>开 ${n2(o.open)} · 高 ${n2(o.high)} · 低 ${n2(o.low)} · 收 ${n2(o.close)}
     ${chgText}${vol ? ` · 量 ${(vol / 1e4).toFixed(1)} 万手` : ''}`;
-  showKlineTip(o, point);
+  scheduleKlineTip(o, point);
+}
+
+// 指针在图上移动时先不弹框：停留超过 260ms 才显示，避免遮挡 K 线走势
+function scheduleKlineTip(o, point) {
+  if (klineTipClosed) {
+    hideKlineTip();
+    return;
+  }
+  const key = lwcTimeKey(o.time);
+  if (key !== klineTipKey) {
+    klineTipKey = key;
+    clearTimeout(klineTipTimer);
+    hideKlineTip();
+    klineTipTimer = setTimeout(() => {
+      if (!klineTipClosed) (o.close == null ? showMinuteTip : showKlineTip)(o, point);
+    }, 260);
+    return;
+  }
+  // 同一根 K 线上移动：只在已显示时跟着移动，不打断阅读
+  const tip = document.getElementById('klineTip');
+  if (tip && tip.style.display === 'block') placeKlineTip(tip, point);
+}
+
+function closeKlineTip() {
+  klineTipClosed = true;
+  clearTimeout(klineTipTimer);
+  klineTipKey = null;
+  hideKlineTip();
 }
 
 // 十字光标信息弹框（参考东方财富桌面版）：股价 / 涨跌幅 / 振幅 / 成交量 / 换手率 / 成交额
@@ -2111,6 +2163,9 @@ function ensureKlineTip() {
     tip = document.createElement('div');
     tip.id = 'klineTip';
     tip.className = 'kline-tip';
+    tip.addEventListener('click', (e) => {
+      if (e.target && e.target.classList.contains('kt-close')) closeKlineTip();
+    });
     box.appendChild(tip);
   }
   return tip;
@@ -2152,7 +2207,8 @@ function showKlineTip(o, point) {
   const turnover = lwcFloatShares && vol ? (vol * 10000 / lwcFloatShares) : null;
   const amount = vol ? vol * 100 * ((o.high + o.low + o.close) / 3) : null;
   const tone = chg == null ? 'flat' : cls(chg);
-  tip.innerHTML = `<div class="kt-date">${esc(lwcTimeToText(o.time))}${modalPeriod === 'day' ? '' : modalPeriod === 'week' ? ' · 周K' : ' · 月K'}</div>
+  tip.innerHTML = `<button class="kt-close" type="button" aria-label="关闭">×</button>
+    <div class="kt-date">${esc(lwcTimeToText(o.time))}${modalPeriod === 'day' ? '' : modalPeriod === 'week' ? ' · 周K' : ' · 月K'}</div>
     <div class="kt-grid">
       ${ktRow('开盘', n2(o.open))}${ktRow('最高', n2(o.high), 'up')}
       ${ktRow('收盘', n2(o.close), tone)}${ktRow('最低', n2(o.low), 'down')}
@@ -2171,7 +2227,8 @@ function showMinuteTip(o, point) {
   const prev = m && m.prevClose;
   const chg = prev > 0 ? ((o.value - prev) / prev) * 100 : null;
   const vol = lwcVolMap.get(String(o.time));
-  tip.innerHTML = `<div class="kt-date">${esc(lwcTimeToText(o.time))} · 分时</div>
+  tip.innerHTML = `<button class="kt-close" type="button" aria-label="关闭">×</button>
+    <div class="kt-date">${esc(lwcTimeToText(o.time))} · 分时</div>
     <div class="kt-grid">
       ${ktRow('价格', n2(o.value), chg == null ? 'flat' : cls(chg))}${ktRow('涨跌幅', chg == null ? '--' : pctTxt(chg), chg == null ? 'flat' : cls(chg))}
       ${ktRow('昨收', prev ? n2(prev) : '--')}${ktRow('分钟量', vol != null ? `${(vol / 1e4).toFixed(2)} 万手` : '--')}
@@ -2431,6 +2488,9 @@ function renderModalChart() {
   lwcRows = [];
   lwcMinuteMarkers = null; // 重绘前释放上一张分时图的标记
   box.innerHTML = '';
+  klineTipClosed = false; // 重新打开或切换标的时恢复弹框
+  klineTipKey = null;
+  clearTimeout(klineTipTimer);
   const height = window.innerWidth <= 640 ? 300 : 380;
   const chart = LightweightCharts.createChart(box, { ...CHART_OPTS, width: box.clientWidth || 900, height });
   lwcChart = chart;

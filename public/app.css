@@ -787,6 +787,17 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .kline-tip .kt-v.up{color:#f43f5e}
 .kline-tip .kt-v.down{color:#10b981}
 .kline-tip .kt-v.flat{color:#9db0c8}
+/* 关闭按钮：只有它接收点击，弹框其余区域不拦截图表的拖拽与缩放 */
+.kline-tip .kt-close{position:absolute;top:2px;right:3px;width:22px;height:22px;padding:0;
+  border:0;background:transparent;color:#7f92aa;font-size:16px;line-height:20px;cursor:pointer;
+  pointer-events:auto;border-radius:4px}
+.kline-tip .kt-close:hover{background:#16233a;color:#e6edf7}
+.top-stack[hidden]{display:none}
+/* 挂单悬浮卡关闭按钮：浮窗本身不接收指针，只有按钮可点 */
+.hover-close{position:absolute;top:4px;right:6px;width:22px;height:22px;padding:0;
+  border:0;border-radius:4px;background:transparent;color:#94a3b8;font-size:16px;line-height:20px;
+  cursor:pointer;pointer-events:auto}
+.hover-close:hover{background:#2f415f;color:#f1f5f9}
 
 /* ===== 详情页分战法平仓记录折叠栏 ===== */
 .stock-trades{margin-top:10px;border:1px solid #141f31;border-radius:10px;background:#08111d;overflow:hidden}
@@ -1081,6 +1092,10 @@ body{font-size:var(--fs-sm);line-height:1.6;
   /* 长标签（如击球区逐条信号）允许换行，避免被截断 */
   .banner .tag{white-space:normal;line-height:1.55;text-align:left;max-width:100%}
   .tag{max-width:100%}
+
+  /* 顶部两条信息栏在手机上不再吸顶，滚走就给内容让位 */
+  .top{position:static}
+  .top-stack{position:static}
 
   /* 板块卡与均线提示：手机上改为两行显示，不再省略关键信息 */
   .tt-sub,.tt-stocks{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
