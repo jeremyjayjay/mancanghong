@@ -1734,7 +1734,12 @@ function buildAlerts() {
       popup: pick,
       reasonSide: 'B',
       reasonCond: buyCondName(x),
-      reasonPrice: signalTriggerPx(x)
+      reasonPrice: signalTriggerPx(x),
+      // 跳转 K 线时还原「大阳线 + 击球区/防守线」标注（否则从提醒进去只剩裸 K 线）
+      bigDate: x.bigDate || x.date || null,
+      strategyName: x.strategyName || '',
+      stopLines: stopLinesFrom(x),
+      tradeMarks: true
     });
   }
   const t = S.trades || {};
@@ -1756,11 +1761,19 @@ function buildAlerts() {
       name: x.name,
       reasonSide: 'S',
       reasonCond: sellCondName(x.exit, exitText),
-      reasonPrice: x.sellPrice
+      reasonPrice: x.sellPrice,
+      bigDate: x.bigDate || null,
+      strategyName: x.strategyName || '',
+      stopLines: stopLinesFrom(x),
+      tradeMarks: true
     });
   }
   // 移动止盈线盘中上移：新价位必须让用户看到，才能同步改券商条件单
   for (const e of trailEvents()) {
+    // 仍持有的标的直接用最新持仓算条件线（含大阳日期）；已清仓则退化为「上移后的止盈线」单条
+    const hold = ((S.trades && S.trades.accounts) || [])
+      .flatMap((a) => a.holdings || [])
+      .find((h) => normCode(h.code) === e.code);
     out.push({
       id: e.id,
       type: 'trail',
@@ -1771,7 +1784,17 @@ function buildAlerts() {
       name: e.name,
       reasonSide: 'S',
       reasonCond: '移动止盈（动态上移）',
-      reasonPrice: e.to
+      reasonPrice: e.to,
+      bigDate: hold && hold.bigDate ? hold.bigDate : null,
+      strategyName: e.strategyName || '',
+      stopLines: hold ? stopLinesFrom(hold) : (e.to > 0 ? [{
+        price: e.to,
+        color: '#fbbf24',
+        label: '移动止盈',
+        strategy: e.strategyName || '',
+        reason: '止盈线盘中上移后的新价位（随峰值只升不降）；跌破且收盘未收复 → 卖出锁利'
+      }] : null),
+      tradeMarks: true
     });
   }
   let n = 0;
@@ -1903,7 +1926,7 @@ function renderAlertPanel() {
   const typeLabel = { action: '出手', trade: '止盈止损', news: '会议', trail: '止盈线' };
   el.innerHTML = `<div class="alert-h"><b>消息提醒</b><span>${unread} 条未读 / 共 ${items.length} 条</span>
       <button class="alert-mini" data-alert-read-all ${unread ? '' : 'disabled'}>全部已读</button></div>
-    <div class="alert-list">${items.length ? items.map((a) => `<div class="alert-item ${a.read ? 'read' : ''} clickable" data-alert-id="${esc(a.id)}"${a.code ? ` data-stock="${esc(a.code)}" data-name="${esc(a.name || '')}"` : ''}${a.url ? ` data-url="${esc(a.url)}"` : ''}>
+    <div class="alert-list">${items.length ? items.map((a) => `<div class="alert-item ${a.read ? 'read' : ''} clickable" data-alert-id="${esc(a.id)}"${a.code ? ` data-stock="${esc(a.code)}" data-name="${esc(a.name || '')}" data-big-date="${esc(a.bigDate || '')}" data-strategy="${esc(a.strategyName || '')}"${a.tradeMarks ? ' data-trade-marks="1"' : ''}${a.stopLines && a.stopLines.length ? ` data-stop="${esc(JSON.stringify(a.stopLines))}"` : ''}` : ''}${a.url ? ` data-url="${esc(a.url)}"` : ''}>
       <i class="alert-dot ${a.type}"></i>
       <div class="alert-main">
         <div class="alert-t"><span class="alert-type ${a.type}">${typeLabel[a.type] || '提醒'}</span>${esc(a.title)}${a.read ? '' : '<span class="alert-new">NEW</span>'}</div>
