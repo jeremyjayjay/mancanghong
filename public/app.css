@@ -805,6 +805,12 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .ms-item b.up{color:#f4525f}
 .ms-item b.down{color:#12b886}
 .ms-div{width:1px;height:15px;background:var(--line,#1b2637);flex:0 0 auto}
+/* 两市成交额 放量/缩量标记 */
+.mkt-strip .ms-tag{display:inline-block;font-size:11.5px;line-height:16px;padding:0 5px;border-radius:4px;margin-left:3px;border:1px solid #1e2c44;background:#132033;color:#a6b8d2;font-weight:600;white-space:nowrap}
+.mkt-strip .ms-tag.rd{background:rgba(244,63,94,.14);border-color:rgba(244,63,94,.3);color:#fb7185}
+.mkt-strip .ms-tag.gn{background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.3);color:#4ade9f}
+.mkt-strip .ms-tag.am{background:rgba(245,165,36,.14);border-color:rgba(245,165,36,.3);color:#fbbf24}
+.mkt-strip .ms-tag[hidden]{display:none}
 @media (max-width:1180px){.mkt-strip{display:none}}
 /* 挂单悬浮卡关闭按钮：浮窗本身不接收指针，只有按钮可点 */
 .hover-close{position:absolute;top:4px;right:6px;width:22px;height:22px;padding:0;

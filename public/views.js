@@ -1682,6 +1682,8 @@ async function loadPulse() {
     const p = await api('/api/pulse');
     renderPulse(p);
     S.pulseAmount = p && p.amount ? p.amount.total : null;
+    S.pulseAmountStatus = p && p.amount ? p.amount.status : null;
+    S.pulseAmountRatio = p && p.amount ? p.amount.ratio : null;
     S.pulseBreadth = p && p.breadth ? p.breadth : null;
     if (typeof renderMarketStrip === 'function') renderMarketStrip();
   } catch (err) {

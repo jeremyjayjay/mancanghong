@@ -101,10 +101,24 @@ function renderMarketStrip() {
   set('msDt', p.dt);
   const amt = S.pulseAmount;
   const el = $('#msAmt');
+  const tag = $('#msAmtTag');
+  const st = S.pulseAmountStatus;
+  const ratio = S.pulseAmountRatio;
   if (el) {
     if (!(amt > 0)) el.textContent = '--';
-    else if (amt >= 1e12) el.textContent = (amt / 1e12).toFixed(2) + ' 万亿';
-    else el.textContent = Math.round(amt / 1e8) + ' 亿';
+    else el.textContent = Math.round(amt / 1e8) + ' 亿'; // 统一按「亿」展示，写清具体多少个亿
+    el.title = amt > 0 ? `两市今日累计成交额 ${Math.round(amt / 1e8)} 亿${ratio != null ? `，量能较近 5 日同期 ${ratio} 倍` : ''}${st ? `（${st}）` : ''}` : '两市今日累计成交额';
+  }
+  if (tag) {
+    if (amt > 0 && st) {
+      tag.hidden = false;
+      tag.textContent = st;
+      tag.className = `ms-tag ${st === '放量' ? 'rd' : st === '缩量' ? 'gn' : 'am'}`;
+      tag.title = `较近 5 日同期均量${ratio != null ? ` ${ratio} 倍` : ''} → ${st}`;
+    } else {
+      tag.hidden = true;
+      tag.textContent = '';
+    }
   }
 }
 
