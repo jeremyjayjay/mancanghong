@@ -1811,7 +1811,10 @@ function buildAlerts() {
     out.push({
       id: `act:${x.strategyId}:${x.code}:${x.date || ''}`,
       type: 'action',
-      time: x.scannedAt || x.date || '',
+      // 时间用真实触发时刻（三阴：首次进入出手池的时间；无则退回日期），不再用每轮扫描都会更新的 scannedAt
+      time: x.actionAt || (x.strategyId === 'sanyin' ? (x.actionDate || x.date || '') : (x.scannedAt || x.date || '')),
+      // 三阴没有记录到盘中触发时刻（actionAt 缺失，如盘后重算/重启的旧信号）→ 视为过期，不再弹「新出手」窗，只在消息中心留档
+      triggerTs: x.actionAt ? (Date.parse(x.actionAt) || 0) : (x.strategyId === 'sanyin' ? 0 : null),
       title: `${isUnfilled ? '达标未成交' : '新出手信号'} · ${x.strategyName || ''}${stateTxt}`,
       desc: `${x.name}（${String(x.code).toUpperCase()}）${x.price != null ? ` 现价 ${n2(x.price)}` : ''}${x.zonePx != null ? ` · 击球区 ${n2(x.zonePx)}` : ''}${x.defense != null ? ` · 防守 ${n2(x.defense)}` : ''}${x.dayRank ? ` · 达标第 ${x.dayRank}/${x.dayTotal || x.dayRank}` : ''}${stateTxt}`,
       code: x.code,
@@ -1992,7 +1995,9 @@ function getPopupSeen() {
 function maybePopupActionSignal() {
   if (document.getElementById('sigModal')) return;
   const seen = getPopupSeen();
-  const hit = (S.alerts || []).find((a) => a.popup && !seen.has(a.id));
+  // 只对 30 分钟内新触发的出手信号弹窗：页面隔了很久才打开时，不让旧信号弹出「新出手」提醒（消息中心仍保留）
+  const stale = (a) => a.triggerTs != null && (!a.triggerTs || Date.now() - a.triggerTs > 30 * 60 * 1000);
+  const hit = (S.alerts || []).find((a) => a.popup && !seen.has(a.id) && !stale(a));
   if (!hit) return;
   // 同批已买入信号只弹一次：弹出时把当前所有待弹窗提醒一并记为已见，避免每次刷新/轮询依次弹下一条（后续真正的新信号仍会正常弹）
   for (const a of (S.alerts || [])) if (a.popup) seen.add(a.id);

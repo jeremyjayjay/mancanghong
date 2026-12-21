@@ -632,6 +632,8 @@ const sanyin = {
   hotDates: new Set(),  // 情绪高潮期（不买）日期集合
   greenDates: new Set(),// 大盘开盘绿盘（不买）日期集合：沪深300 开盘 ≤ 前收
   greenAt: 0,           // greenDates 最近刷新时间
+  greenToday: '',       // 今日绿盘判定已用实时行情确认的日期（避免开盘后仍按缺失今日K线的旧集合判定）
+  actionAt: new Map(),  // `${code}|${actionDate}` -> 首次进入出手池的触发时刻（提醒时间用，避免盘后重启/轮询时间漂移）
   hotToday: false,      // 今日是否高潮期
   luCount: null,        // 今日全市场涨停家数
   luThreshold: null,    // 高潮阈值（前 60 日涨停家数 80 分位）
@@ -725,16 +727,41 @@ function computeHotDates(klines) {
 // 大盘开盘绿盘（沪深300 开盘价 ≤ 前收）→ 当日不开仓
 // 9:30 集合竞价结束即可判定，属事前信号，无未来函数
 async function computeGreenDates() {
+  const set = new Set();
   try {
     const bars = await fetchKlineWithFallback('sh000300', 300);
-    const set = new Set();
     for (let i = 1; i < bars.length; i++) {
       if (bars[i - 1].close > 0 && bars[i].open <= bars[i - 1].close) set.add(bars[i].date);
     }
-    return set;
-  } catch (e) {
-    return new Set();
-  }
+  } catch (e) { /* 历史K线失败时仍用实时行情补今日 */ }
+  // 交易时段日K可能尚未包含今日 bar：用沪深300实时行情（开盘价 vs 昨收）直接判定今日是否绿盘
+  try {
+    const q = (await fetchQuotes(['sh000300'])).get('sh000300');
+    if (q && q.open > 0 && q.prevClose > 0) {
+      const today = bjDateStr();
+      if (q.open <= q.prevClose) set.add(today);
+      else set.delete(today);
+    }
+  } catch (e) { /* 行情失败保留K线口径 */ }
+  return set;
+}
+
+// 盘中（9:25 竞价后）用实时行情确认「今日大盘开盘绿盘」：每天成功判定一次；
+// 之前仅靠历史日K，盘中常拿不到今日 bar，导致绿盘日先误买、收盘后才纠正为未成交
+async function refreshTodayGreen() {
+  const today = bjDateStr();
+  if (sanyin.greenToday === today) return;
+  const bj = new Date(Date.now() + 8 * 3600 * 1000);
+  const d = bj.getUTCDay();
+  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+  if (d === 0 || d === 6 || mins < 9 * 60 + 25) return;
+  try {
+    const q = (await fetchQuotes(['sh000300'])).get('sh000300');
+    if (!(q && q.open > 0 && q.prevClose > 0)) return; // 竞价开盘价尚未落地，下一轮再试
+    if (q.open <= q.prevClose) sanyin.greenDates.add(today);
+    else sanyin.greenDates.delete(today);
+    sanyin.greenToday = today;
+  } catch (e) { /* 行情失败下一轮重试 */ }
 }
 
 function refreshHotDates() {
@@ -761,6 +788,19 @@ function buildSanyinSignal(code, name, r, rows) {
   const sg = signalGrade(rows, rows.length - 1); // 最新一根K线的当日实体强度（14:45 后即尾盘决策口径）
   const px = q && q.price > 0 ? q.price : (last ? last.close : 0);
   const zonePx = r.zonePx != null ? r.zonePx : null;
+  // 首次进入出手池的实际触发时刻（仅在交易时段记录；盘后重算/重启不写入，避免把提醒时间写成盘后）
+  let actionAt = null;
+  if (r.stage === 'action') {
+    const aKey = `${code}|${r.actionDate || (last ? last.date : '')}`;
+    if (!sanyin.actionAt.has(aKey)) {
+      const bj = new Date(Date.now() + 8 * 3600 * 1000);
+      const d = bj.getUTCDay();
+      const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+      const inSession = d !== 0 && d !== 6 && mins >= 9 * 60 + 25 && mins <= 15 * 60 + 5;
+      sanyin.actionAt.set(aKey, inSession ? new Date().toISOString() : '');
+    }
+    actionAt = sanyin.actionAt.get(aKey) || null;
+  }
   return {
     grade: sg.grade, // strong=强信号（满仓）/ weak=弱信号（半仓）
     sigBody: sg.sigBody,
@@ -794,6 +834,7 @@ function buildSanyinSignal(code, name, r, rows) {
     dayPick: null,                                   // 是否在前 3 笔之内（可出手）
     hotDay: sanyin.hotToday,                         // 今日是否情绪高潮期（高潮期不买）
     actionDate: r.actionDate || null,
+    actionAt,
     actionClose: r.actionClose != null ? r.actionClose : null,
     actionLow: r.actionLow != null ? r.actionLow : null,
     defense: r.defense,
@@ -1581,6 +1622,7 @@ async function sanyinWatchTick() {
   sanyin.watching = true;
   try {
     await sanyinMerge(codes);
+    await refreshTodayGreen(); // 9:25 竞价出开盘价后立即确认今日是否大盘绿盘，全天口径与盘后一致
     scanSanyinCodes(codes);
     captureSanyinAuction(); // 9:25 竞价结束后记录买入挂单的竞价结果（每日一次）
     sanyin.lastWatchAt = Date.now();
