@@ -141,6 +141,7 @@ function simulateYaogu(rows, params, meta, R = {}) {
       buyIdx: i,
       buyDate: rows[i].date,
       buyPrice,
+      buyMode: 'close', // 启动涨停当日尾盘 14:45 确认封板后按收盘价买入
       buyReason: sig.reason.join('；'),
       shares,
       cost: +(shares * buyPrice).toFixed(2),

@@ -291,6 +291,11 @@ function simulateTrades(rows, p, R, meta) {
     let buyPrice = basePrice;
     if (p.fillAtClose) buyPrice = +a.close.toFixed(2);
     else if (p.avgFill && g.grade === 'strong') buyPrice = +((basePrice + a.close) / 2).toFixed(2);
+    // 买入成交方式（供前端明确标注）：
+    //   open = 开盘价已在击球区下方/正好等于击球区 → 开盘即成交（按开盘价）
+    //   zone = 开盘价高于击球区 → 挂条件单，盘中回落触及击球区按击球区价成交
+    //   close = 尾盘按收盘价成交（仅 p.fillAtClose 实验口径）
+    const buyMode = p.fillAtClose ? 'close' : (a.open <= zonePx ? 'open' : 'zone');
     if (buyPrice > maxPrice) { k = t + 1; continue; } // 出手价高于价格上限（默认 50 元）：不买入
     const shares = Math.floor(R.capital / buyPrice / 100) * 100;
     if (shares < 100) { // 股价超过 100 元：1 万元买不到 100 股，跳过该笔
@@ -307,7 +312,8 @@ function simulateTrades(rows, p, R, meta) {
       buyIdx: t,
       buyDate: a.date,
       buyPrice,
-      buyReason: `涨停大阳 ${big.date}（收 ${big.close.toFixed(2)}，当日涨 ${pctChg(big.close, rows[k - 1].close).toFixed(2)}%，最低 ${big.low.toFixed(2)}），回调最低下探 ${lowest != null ? lowest.toFixed(2) : '--'} 且未连续两日收盘跌破大阳线最低价；${a.date} 最低 ${a.low.toFixed(2)} 回落进入击球区 ${zonePx}（大阳线最低价 ${big.low.toFixed(2)} +${zonePct}%）→ 击球区买入，按 ${buyPrice} 成交`,
+      buyMode,
+      buyReason: `涨停大阳 ${big.date}（收 ${big.close.toFixed(2)}，当日涨 ${pctChg(big.close, rows[k - 1].close).toFixed(2)}%，最低 ${big.low.toFixed(2)}），回调最低下探 ${lowest != null ? lowest.toFixed(2) : '--'} 且未连续两日收盘跌破大阳线最低价；${a.date} 最低 ${a.low.toFixed(2)} 回落进入击球区 ${zonePx}（大阳线最低价 ${big.low.toFixed(2)} +${zonePct}%）→ ${buyMode === 'open' ? `开盘价 ${a.open.toFixed(2)} ≤ 击球区 ${zonePx}，开盘即成交（按开盘价 ${buyPrice} 买入）` : buyMode === 'zone' ? `开盘价 ${a.open.toFixed(2)} 高于击球区，挂条件单等回落，盘中触及击球区按 ${buyPrice} 成交` : `尾盘按收盘价 ${buyPrice} 成交`}`,
       grade: g.grade, // 信号强度：strong=强信号（满仓） / weak=弱信号（半仓）
       sigBody: g.sigBody, // 触发日实体涨幅%（14:45 口径优先）
       sigVolX: g.sigVolX, // 触发日量能倍数（前60日均量）
@@ -402,6 +408,7 @@ function simulateByEngine(rows, R, meta, detect, buyPriceFn, exitFn) {
       buyIdx: i,
       buyDate: a.date,
       buyPrice: price,
+      buyMode: sig.buyMode || 'close', // 成交方式：open=开盘价买入 / close=收盘价买入
       buyReason: sig.reason,
       shares,
       cost: +(shares * price).toFixed(2),

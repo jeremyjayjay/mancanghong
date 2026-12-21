@@ -1101,6 +1101,7 @@ function annotateExecStatus() {
       x.execState = 'bought';
       x.execReason = null;
       x.execPrice = hit.buyPrice != null ? Number(hit.buyPrice) : null;
+      x.execMode = hit.buyMode || null;
       x.execShares = hit.shares != null ? Number(hit.shares) : null;
       x.execCost = hit.cost != null ? Number(hit.cost) : null;
       x.execDate = hit.buyDate || day;
@@ -1273,7 +1274,8 @@ function publishSanyin() {
           if (!sig || sig.stage !== 'action') return null;
           return {
             reason: `${def.name}：${(sig.reason || []).join('；')} → 当日收盘价买入`,
-            defend: sig.defense != null ? sig.defense : rr[i].low
+            defend: sig.defense != null ? sig.defense : rr[i].low,
+            buyMode: 'close'
           };
         }, null, def.exitFn);
         for (const x of s2.trades) x._rows = rows;
@@ -1365,7 +1367,8 @@ function publishSanyin() {
         return {
           reason: `龙头弱转强·A轨（断板首阴）：${bb} 连板高标（${rr[lastLU].date} 断板，当时全市场最高 ${gBoard} 板），${rr[yin].date} 首阴（非跌停），${rr[i].date} 高开 +${gap.toFixed(2)}%（开 ${rr[i].open.toFixed(2)} / 昨收 ${rr[i - 1].close.toFixed(2)}）且未破开盘价 -${dipTol}% → 开盘价买入，防守首阴最低 ${yinLow}`,
           defend: yinLow,
-          actionLow: yinLow
+          actionLow: yinLow,
+          buyMode: 'open'
         };
       }, (rr, i) => rr[i].open);
       for (const x of s3.trades) { x._rows = rows; x.dwSrc = 'A'; }
@@ -1394,7 +1397,8 @@ function publishSanyin() {
         return {
           reason: `龙头弱转强·B轨（连跌后转强）：近 20 日最高 ${peakB} 连板，连续 ${ds} 日下跌后 ${r.date} 收阳 ${r.close.toFixed(2)} 站上 5 日线 ${m5.toFixed(2)}（昨收 ${pv.toFixed(2)}）→ 收盘价买入，防守走弱段最低 ${low.toFixed(2)}`,
           defend: low,
-          actionLow: low
+          actionLow: low,
+          buyMode: 'close'
         };
       }, (rr, i) => rr[i].close);
       for (const x of s4.trades) { x._rows = rows; x.dwSrc = 'B'; }
@@ -1536,7 +1540,7 @@ function publishSanyin() {
     limitUpThreshold: sanyin.luThreshold,
     picks: actions.map((x) => ({
       code: x.code, name: x.name, price: x.price, sigBody: x.sigBody, zonePx: x.zonePx, defense: x.defense, grade: x.grade,
-      dayRank: x.dayRank, execState: x.execState, execReason: x.execReason, execPrice: x.execPrice, poolState: x.poolState
+      dayRank: x.dayRank, execState: x.execState, execReason: x.execReason, execPrice: x.execPrice, execMode: x.execMode || null, poolState: x.poolState
     }))
   };
   syncStrategyCounts();

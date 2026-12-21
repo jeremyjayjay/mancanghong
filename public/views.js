@@ -58,6 +58,15 @@ const fmtAlertTime = (t) => {
   return s.slice(5, 16).replace('T', ' ');
 };
 const normCode = (c) => String(c || '').toLowerCase().replace(/[^0-9]/g, '');
+// 买入成交方式：open=开盘即成交（开盘价已在击球区下方/开盘价买入） zone=挂条件单、回落触及击球区触发 close=收盘价成交
+const BUY_MODE_LABEL = { open: '开盘价成交', zone: '条件单·回落触发', close: '收盘价成交' };
+const buyModeText = (m) => BUY_MODE_LABEL[m] || '';
+const buyModeTag = (x) => {
+  const m = x && x.buyMode;
+  if (!m || !BUY_MODE_LABEL[m]) return '';
+  const cls = m === 'zone' ? 'am' : m === 'open' ? 'gn' : '';
+  return `<span class="tag ${cls}" style="margin-left:5px">${BUY_MODE_LABEL[m]}</span>`;
+};
 // 战法池与模拟交易一致性：以模拟账户实际持仓/成交为准（execState 由后端 annotateExecStatus 统一标注）
 function boughtTag(x) {
   const t = S.trades || {};
@@ -66,7 +75,7 @@ function boughtTag(x) {
   if (!c) return '';
   if (x.execState === 'bought') {
     const px = x.execPrice != null ? x.execPrice : x.buyPrice;
-    return `<span class="tag gn">已买入${px != null ? ` ${n2(px)}` : ''}${x.execShares ? ` · ${x.execShares}股` : ''}</span>`;
+    return `<span class="tag gn">已买入${px != null ? ` ${n2(px)}` : ''}${x.execShares ? ` · ${x.execShares}股` : ''}${x.execMode ? ` · ${buyModeText(x.execMode)}` : ''}</span>`;
   }
   if (x.execState === 'unfilled') {
     return `<span class="tag am">满足条件未成交${x.execReason ? ` · ${esc(x.execReason)}` : ''}</span>`;
@@ -75,7 +84,7 @@ function boughtTag(x) {
   for (const a of (t.accounts || [])) {
     for (const h of (a.holdings || [])) {
       if (normCode(h.code) === c && h.buyDate === d) {
-        return `<span class="tag gn">已买入 ${n2(h.buyPrice)}${h.shares ? ` · ${h.shares}股` : ''}</span>`;
+        return `<span class="tag gn">已买入 ${n2(h.buyPrice)}${h.shares ? ` · ${h.shares}股` : ''}${h.buyMode ? ` · ${buyModeText(h.buyMode)}` : ''}</span>`;
       }
     }
   }
@@ -184,7 +193,7 @@ function orderPadView() {
       code: x.code,
       title: `${x.name} · 卖出挂单`,
       lines: [
-        { price: Number(x.buyPrice), color: '#22d3ee', label: '买入价', reason: '' },
+        { price: Number(x.buyPrice), color: '#22d3ee', label: '买入价', reason: x.buyMode === 'zone' ? '挂条件单：盘中回落触及击球区触发成交' : x.buyMode === 'open' ? '开盘价已在击球区下方，开盘即成交' : x.buyMode === 'close' ? '按收盘价买入' : '' },
         ...(line != null ? [{
           price: Number(line),
           color: mode === 'trail' ? '#fbbf24' : '#fb7185',
@@ -240,7 +249,7 @@ function orderPadView() {
     </tr>`).join('');
   const sellRows = sellShown.map(({ x, line, mode, strategyName }) => `<tr class="clickable ${sellLineChanged(normCode(x.code)) ? 'order-updated' : ''}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(sellHover(x, line, mode))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span><span class="tag">${esc(strategyName || '')}</span></td>
-      <td class="num">${n2(x.buyPrice)}</td>
+      <td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
       <td class="num">${esc(x.buyDate || '--')}</td>
       <td class="num">${n2(x.marketPrice)}</td>
       <td class="num ${x.pnlPct >= 0 ? 'up' : 'down'}">${pctTxt(x.pnlPct)}</td>
@@ -600,7 +609,7 @@ function zoneDayBanner() {
       const unfilled = x.execState === 'unfilled';
       const cls = bought ? 'gn' : unfilled ? 'am' : '';
       const status = bought
-        ? `已买入 ${n2(x.execPrice != null ? x.execPrice : x.price)}`
+        ? `已买入 ${n2(x.execPrice != null ? x.execPrice : x.price)}${x.execMode ? ` · ${buyModeText(x.execMode)}` : ''}`
         : unfilled ? `未成交${x.execReason ? ` · ${x.execReason}` : ''}` : '待成交';
       return `<span class="tag ${cls}">#${x.dayRank || i + 1} ${esc(x.name)} ${n2(x.price)} · 击球区 ${x.zonePx} · 防守 ${x.defense} · ${esc(status)}</span>`;
     }).join(' ')
@@ -1530,7 +1539,7 @@ function tradesView() {
       <div class="row"><span class="tag am">③ 移动止盈</span><div style="flex:1"><b>只有持仓已产生浮盈才谈止盈</b>：理论最高浮盈 = 买入后<b>收盘价高于成本</b>的已收盘 K 线的最高点（盘中冲高但收跌不算盈利；当日最高价需收盘确认，不含当日）→ 浮盈达到 ${R.trailMinPct != null ? R.trailMinPct : 6}% 后才启用，止盈线 = 成本 + 理论浮盈 × ${R.trailPct != null ? Math.round(R.trailPct * 100) : 70}%（随峰值抬高、只升不降）；浮盈未达门槛时不设止盈线，避免小赚被洗出（未盈利时按破位止损；非三阴战法另有小亏 -5%）；冲高回落或跳空低开低走跌破止盈线才卖出，低开高走不触发</div></div>
       <div class="row"><span class="tag cy">④ 10日线</span><div style="flex:1">浮盈期间（最高理论值已刷新），<b>连续 2 日收盘跌破 10 日线</b>（过滤单日假摔）→ 收盘价提前止盈离场，不用等 70% 回撤；买入后从未站上 10 日线（无下穿动作）不触发</div></div>
       <div class="row"><span class="tag vi">⑤ 时间</span><div style="flex:1">持有 ${R.maxHoldDays != null ? R.maxHoldDays : 10} 个交易日收盘仍未盈利 → 收盘价离场换仓</div></div>
-      <div class="row"><span class="tag">口径</span><div style="flex:1">买入按出手日收盘价；卖出按盘中条件单动态价格成交（盘中曾高于触发价 → 按触发价成交；跳空低开全日在触发价下方 → 按开盘价）；10日线止盈与时间止损按收盘价；收盘封死跌停（跌幅 ≥9.8% 且收在最低价）当日卖不出去 → 保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、盘中打开按跌停价成交、全天封死继续顺延；同一日按触发价从高到低（先跌破者先成交）判定；未计佣金与印花税</div></div>
+      <div class="row"><span class="tag">口径</span><div style="flex:1">${stratId === 'sanyin' ? '三阴买入成交方式：开盘价已在击球区下方（≤ 击球区价）→ 开盘即成交，按开盘价；开盘价高于击球区 → 挂条件单，盘中回落触及击球区按击球区价成交（每笔记录与明细均标注「开盘价成交 / 条件单·回落触发」）；' : stratId === 'all' ? '三阴不破阳：开盘价已在击球区下方 → 开盘即成交，否则挂条件单、盘中回落触及击球区按击球区价成交（明细均标注「开盘价成交 / 条件单·回落触发」）；其他战法按出手日收盘价（龙头弱转强 A 轨按开盘价）；' : '买入按出手日收盘价（龙头弱转强 A 轨按开盘价）；'}卖出按盘中条件单动态价格成交（盘中曾高于触发价 → 按触发价成交；跳空低开全日在触发价下方 → 按开盘价）；10日线止盈与时间止损按收盘价；收盘封死跌停（跌幅 ≥9.8% 且收在最低价）当日卖不出去 → 保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、盘中打开按跌停价成交、全天封死继续顺延；同一日按触发价从高到低（先跌破者先成交）判定；未计佣金与印花税</div></div>
       `}
     </div>
   </details></div>
@@ -1542,7 +1551,7 @@ function tradesView() {
         <td>${esc(x.bigDate)}</td>
         <td>${esc(x.buyDate)}</td>
         <td>${gradeTag(x)}</td>
-        <td class="num">${n2(x.buyPrice)}</td>
+        <td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
         <td class="num">${x.shares}</td>
         <td class="num">¥${n2(x.cost)}</td>
         <td class="num">${n2(x.actionLow)}</td>
@@ -1561,7 +1570,7 @@ function tradesView() {
         <td>${esc(x.buyDate)} → ${esc(x.sellDate)}</td>
         <td>${gradeTag(x)}</td>
         <td class="num">${x.holdDays} 日</td>
-        <td class="num">${n2(x.buyPrice)}</td>
+        <td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
         <td class="num">${n2(x.sellPrice)}</td>
         <td class="num">${x.shares}</td>
         <td class="num ${cls(x.pnl)}">${pnlTxt(x.pnl)}</td>
@@ -1771,7 +1780,7 @@ function buildAlerts() {
     const isUnfilled = x.execState === 'unfilled';
     const pick = isBought || (x.execState == null && (x.poolState == null || x.poolState === 'action'));
     const stateTxt = isBought
-      ? ` · 已买入${x.execPrice != null ? ` ${n2(x.execPrice)}` : ''}${x.execShares ? ` · ${x.execShares}股` : ''}`
+      ? ` · 已买入${x.execPrice != null ? ` ${n2(x.execPrice)}` : ''}${x.execShares ? ` · ${x.execShares}股` : ''}${x.execMode ? ` · ${buyModeText(x.execMode)}` : ''}`
       : isUnfilled ? ` · 未成交（${x.execReason || '仓位/资金约束'}）` : '';
     out.push({
       id: `act:${x.strategyId}:${x.code}:${x.date || ''}`,
@@ -3018,7 +3027,7 @@ function fillStockTrades(code) {
         <th>买入时间</th><th>买入价</th><th>卖出时间</th><th>卖出价</th><th>持有</th><th>盈亏金额</th><th>盈亏比例</th><th>买卖理由</th>
       </tr></thead><tbody>
       ${g.list.map((x) => `<tr class="clickable" data-trade-focus="${esc(x.buyDate || '')}|${esc(x.sellDate || '')}" title="点击把 K 线定位到该笔交易（买点前 40 根 ~ 卖点后 20 根）">
-        <td>${esc(x.buyDate || '--')}</td><td class="num">${n2(x.buyPrice)}</td>
+        <td>${esc(x.buyDate || '--')}</td><td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
         <td>${esc(x.sellDate || '--')}</td><td class="num">${n2(x.sellPrice)}</td>
         <td class="num">${x.holdDays != null ? `${x.holdDays} 日` : '--'}</td>
         <td class="num ${cls(x.pnl)}">${x.pnl >= 0 ? '+' : ''}¥${n2(x.pnl)}</td>
