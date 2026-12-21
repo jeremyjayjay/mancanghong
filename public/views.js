@@ -184,7 +184,7 @@ function orderPadView() {
     ${p.pages > 1 ? `<button data-order-page="${p.key}" data-order-nav="prev" ${p.page <= 1 ? 'disabled' : ''}>‹ 上一页</button>
     <button data-order-page="${p.key}" data-order-nav="next" ${p.page >= p.pages ? 'disabled' : ''}>下一页 ›</button>` : ''}
   </div>`;
-  const buyRows = buyShown.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
+  const buyRows = buyShown.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span>${boughtTag(x)}</td>
       <td class="num">${n2(x.price)}</td>
       <td class="num up">${x.zonePx}</td>
@@ -192,7 +192,7 @@ function orderPadView() {
       <td class="num">${n2(x.defense || x.bigLow || x.actionLow || x.zonePx)}</td>
       <td class="num">${Math.max(100, Math.floor(10000 / (x.zonePx || 1) / 100) * 100)}</td>
     </tr>`).join('');
-  const sellRows = sellShown.map(({ x, line, mode, strategyName }) => `<tr class="clickable ${sellLineChanged(normCode(x.code)) ? 'order-updated' : ''}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-hover="${esc(sellHover(x, line, mode))}" data-trade-marks="1" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
+  const sellRows = sellShown.map(({ x, line, mode, strategyName }) => `<tr class="clickable ${sellLineChanged(normCode(x.code)) ? 'order-updated' : ''}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(sellHover(x, line, mode))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span><span class="tag">${esc(strategyName || '')}</span></td>
       <td class="num">${n2(x.buyPrice)}</td>
       <td class="num">${esc(x.buyDate || '--')}</td>
@@ -1736,7 +1736,7 @@ function buildAlerts() {
       reasonCond: buyCondName(x),
       reasonPrice: signalTriggerPx(x),
       // 跳转 K 线时还原「大阳线 + 击球区/防守线」标注（否则从提醒进去只剩裸 K 线）
-      bigDate: x.bigDate || x.date || null,
+      bigDate: bigDateFor(x.code, x.bigDate),
       strategyName: x.strategyName || '',
       stopLines: stopLinesFrom(x),
       tradeMarks: true
@@ -1762,7 +1762,7 @@ function buildAlerts() {
       reasonSide: 'S',
       reasonCond: sellCondName(x.exit, exitText),
       reasonPrice: x.sellPrice,
-      bigDate: x.bigDate || null,
+      bigDate: bigDateFor(x.code, x.bigDate),
       strategyName: x.strategyName || '',
       stopLines: stopLinesFrom(x),
       tradeMarks: true
@@ -1785,7 +1785,7 @@ function buildAlerts() {
       reasonSide: 'S',
       reasonCond: '移动止盈（动态上移）',
       reasonPrice: e.to,
-      bigDate: hold && hold.bigDate ? hold.bigDate : null,
+      bigDate: bigDateFor(e.code, hold && hold.bigDate),
       strategyName: e.strategyName || '',
       stopLines: hold ? stopLinesFrom(hold) : (e.to > 0 ? [{
         price: e.to,
@@ -2335,6 +2335,22 @@ function showMinuteTip(o, point) {
 /* ---------------- 条件单止损止盈线（出手池 / 模拟交易持仓） ---------------- */
 // 由出手池信号（击球区 zonePx / 防守线 defense）或交易记录（buyPrice/actionLow/trailLine）构造条件线
 // 已有动态止盈线时只保留该线（破位/小亏不再标注）；尚未出现浮盈时才显示破位/小亏两条
+// 结构起点（大阳线）日期：优先对象自带，其次按代码回查模拟交易记录里最近一笔带 bigDate 的
+// 用途：从挂单/提醒跳转 K 线时补回「大阳」参考标记（部分战法/账户对象不带该字段）
+function bigDateFor(code, own) {
+  if (own) return String(own);
+  const norm = normCode(code);
+  if (!norm) return null;
+  const t = S.trades || {};
+  let best = null;
+  for (const x of [...(t.closed || []), ...(t.open || [])]) {
+    if (!x.bigDate || normCode(x.code) !== norm) continue;
+    const by = String(x.buyDate || '');
+    if (!best || by > best.by) best = { big: String(x.bigDate), by };
+  }
+  return best ? best.big : null;
+}
+
 function stopLinesFrom(x) {
   const strategy = x.strategyName || '三阴不破阳';
   const sanyinSig = x.strategyId === 'sanyin' && x.zonePx != null; // 三阴出手池信号：买入价＝击球区，防守线＝大阳线最低价
