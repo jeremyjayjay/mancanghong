@@ -615,7 +615,7 @@ function startStrategyScheduler() {
 //       每 30 分钟全市场行情轮，发现当日新大阳线并纳入跟踪集合
 // 盘后：观察/出手池统一每 2 小时强制重拉日 K 复核
 const SANYIN_FULL_MS = 3 * 60 * 60 * 1000;
-const SANYIN_TICK_MS = 60 * 1000;
+const SANYIN_SCHED_MS = 20 * 1000; // 调度器检查周期：每 20 秒检查，盘中按自然分钟触发一次刷新（1 分钟级别，避免原 60 秒定时漏拍成 2 分钟）
 const SANYIN_MARKET_MS = 30 * 60 * 1000;
 const SANYIN_DAY_LIMIT = 5;      // 每日最多出手笔数（先触及先买，不按收盘实体排序）
 const SANYIN_CONFIRM_MINS = 14 * 60 + 45; // 尾盘决策时点 14:45（留 15 分钟挂单准备）
@@ -638,6 +638,7 @@ const sanyin = {
   stats: { scanned: 0, matched: 0, watch: 0, action: 0 },
   lastFullAt: 0,
   lastWatchAt: 0,
+  lastWatchMinute: -1, // 最近一次盘中观察池刷新所属的自然分钟（保证盘中 1 分钟刷新一次）
   lastMarketAt: 0,
   watching: false,
   lastError: null
@@ -1585,6 +1586,7 @@ async function sanyinLoad() {
 // 观察/出手池：盘中每 5 分钟，跟踪集合 + 池内股票行情合并重算
 async function sanyinWatchTick() {
   if (sanyin.watching) return; // 9:25 竞价窗口 15 秒加密刷新与常规 1 分钟调度可能重叠，避免并发
+  sanyin.lastWatchMinute = Math.floor(Date.now() / 60000);
   // 持仓代码一并纳入盘中行情合并与增量计算（此前只合并跟踪/池内股票，其他战法持仓的止盈线与浮盈盘中不更新）
   const codes = [...new Set([...sanyin.tracked.keys(), ...sanyin.pool.keys(), ...holdingCodes()])];
   if (!codes.length) return;
@@ -1661,12 +1663,13 @@ function startSanyinScheduler() {
       return;
     }
     if (marketPhase().open || inSanyinAuction()) {
-      if (now - sanyin.lastWatchAt >= SANYIN_TICK_MS) sanyinWatchTick().catch(() => {});
+      const minuteKey = Math.floor(now / 60000);
+      if (!sanyin.watching && sanyin.lastWatchMinute !== minuteKey) sanyinWatchTick().catch(() => {});
     } else if (now - sanyin.lastWatchAt >= 2 * 60 * 60 * 1000) {
       sanyinAfterCloseTick().catch(() => {}); // 盘后每 2 小时
     }
     if (now - sanyin.lastMarketAt >= SANYIN_MARKET_MS) sanyinMarketTick().catch(() => {});
-  }, SANYIN_TICK_MS);
+  }, SANYIN_SCHED_MS);
   tick.unref();
   // 9:25 竞价窗口：加密到每 15 秒刷新一次，竞价开盘价落地后尽快生成买入挂单快照（生成后即恢复常规 1 分钟节奏）
   const fast = setInterval(() => {

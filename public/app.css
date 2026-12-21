@@ -830,6 +830,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .st-table td{padding:7px 12px;border-top:1px solid #101a2a;white-space:nowrap}
 .st-table tr.sel td{background:rgba(34,211,238,.1)}
 .st-table td.st-reason{white-space:normal;min-width:240px;color:#9fb0c7;line-height:1.45}
+.st-table td.og-reason{white-space:normal;min-width:190px;max-width:280px;line-height:1.45}
+.st-table td.og-reason .reason-mini{margin-top:0}
 /* 挂单提醒：左右面板等高 + 分页 */
 #orderPad .grid.g2{align-items:stretch}
 .order-pane{display:flex;flex-direction:column;min-width:0;background:#08111d;border:1px solid #141f31;border-radius:10px;padding:10px 10px 8px}

@@ -146,7 +146,8 @@ function orderPadView() {
   // 9:25 集合竞价结果快照（后端每日采集一次）：用于标注买入挂单在竞价后的状态
   const auc = S.sanyinAuction && S.sanyinAuction.date === bjToday() ? S.sanyinAuction : null;
   const aucByCode = new Map(((auc && auc.items) || []).map((it) => [normCode(it.code), it]));
-  // 买入：三阴观察池中「距击球区 ≤3%」的票，按距离由近到远，最多 25 只（券商条件单上限 30）
+  const liveByCode = new Map(s.map((x) => [normCode(x.code), x]));
+  // 买入：三阴观察池中「距击球区（挂单价）≤3%」的票，按距离由近到远，最多 25 只（券商条件单上限 30）
   const buyList = s
     .filter((x) => x.strategyId === 'sanyin' && x.stage === 'watch' && x.zonePx > 0 && x.zoneDistPct != null && x.zoneDistPct >= 0 && x.zoneDistPct <= 3)
     .sort((a, b) => a.zoneDistPct - b.zoneDistPct)
@@ -157,9 +158,13 @@ function orderPadView() {
     for (const it of auc.items || []) {
       if (have.has(normCode(it.code))) continue;
       have.add(normCode(it.code));
+      const live = liveByCode.get(normCode(it.code));
       buyList.push({
         code: it.code, name: it.name, strategyId: 'sanyin', strategyName: '三阴不破阳',
-        price: it.open, zonePx: it.zonePx, defense: it.defense, zoneDistPct: it.zoneDistPct,
+        price: live && live.price > 0 ? live.price : it.open,
+        changePct: live ? live.changePct : null,
+        zonePx: it.zonePx, defense: it.defense,
+        zoneDistPct: live && live.zoneDistPct != null ? live.zoneDistPct : it.zoneDistPct,
         bigDate: it.bigDate || null, __auction: true
       });
     }
@@ -238,46 +243,65 @@ function orderPadView() {
     const a = aucByCode.get(normCode(x.code));
     return a && a.status === 'cancel' ? ' order-cancel' : a && a.status === 'hit' ? ' order-hit' : '';
   };
+  const buyReasonShort = (x) => {
+    const a = aucByCode.get(normCode(x.code));
+    const def = Number(x.defense || x.bigLow || x.actionLow || 0) || null;
+    if (a && a.status === 'cancel') return `开盘 ${n2(a.open)} 跌破防守价 ${n2(a.defense)} → 撤单不接`;
+    if (a && a.status === 'hit') return `开盘 ${n2(a.open)} 击穿 ${n2(a.zonePx)} → 按开盘价 ${n2(a.open)} 成交`;
+    return `回落触及 ${n2(x.zonePx)} 买入（大阳线最低 ${def != null ? n2(def) : '--'} +2%）${def != null ? `；开盘跌破 ${n2(def)} 撤单` : ''}`;
+  };
+  const sellDistPct = (x, line) => (line > 0 && x.marketPrice > 0 ? +(((x.marketPrice - line) / line) * 100).toFixed(2) : null);
+  const sellReasonShort = (x, line, mode) => (line == null
+    ? '收盘跌破防守位且未收回 → 次日开盘卖出'
+    : mode === 'trail'
+      ? `移动止盈：峰值 +${n2(x.peakPct)}% → 止盈线 ${n2(line)}，跌破且未收复卖出`
+      : `破位止损：收盘跌破大阳线最低价 ${n2(line)} 未收回卖出`);
   const buyRows = buyShown.map((x) => `<tr class="clickable${aucRowCls(x)}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span>${boughtTag(x)}</td>
-      <td class="num">${n2(x.price)}</td>
-      <td class="num up">${x.zonePx}</td>
-      <td class="num">${x.zoneDistPct}%</td>
-      <td class="num">${n2(x.defense || x.bigLow || x.actionLow || x.zonePx)}</td>
+      <td class="num ${cls(x.changePct)}">${n2(x.price)}</td>
+      <td class="num up">${n2(x.zonePx)}</td>
+      <td class="num">${x.zoneDistPct != null ? `${n2(x.zoneDistPct)}%` : '--'}</td>
+      <td class="og-reason"><div class="reason-mini buy">${buyReasonShort(x)}</div></td>
       ${aucCell(x)}
+      <td class="num">${n2(x.defense || x.bigLow || x.actionLow || x.zonePx)}</td>
       <td class="num">${Math.max(100, Math.floor(10000 / (x.zonePx || 1) / 100) * 100)}</td>
     </tr>`).join('');
-  const sellRows = sellShown.map(({ x, line, mode, strategyName }) => `<tr class="clickable ${sellLineChanged(normCode(x.code)) ? 'order-updated' : ''}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(sellHover(x, line, mode))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
+  const sellRows = sellShown.map(({ x, line, mode, strategyName }) => {
+    const d = sellDistPct(x, line);
+    const linePx = line != null ? line : (x.actionLow != null ? x.actionLow : null);
+    return `<tr class="clickable ${sellLineChanged(normCode(x.code)) ? 'order-updated' : ''}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(sellHover(x, line, mode))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span><span class="tag">${esc(strategyName || '')}</span></td>
+      <td class="num ${x.pnlPct >= 0 ? 'up' : 'down'}">${n2(x.marketPrice)}</td>
+      <td class="num ${mode === 'trail' ? 'up' : 'down'}">${linePx != null ? n2(linePx) : '--'}</td>
+      <td class="num ${d != null && d <= 0 ? 'down' : ''}">${d == null ? '--' : `${d >= 0 ? '+' : ''}${n2(d)}%`}</td>
+      <td class="og-reason"><div class="reason-mini sell">${sellReasonShort(x, linePx, mode)}</div></td>
       <td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
       <td class="num">${esc(x.buyDate || '--')}</td>
-      <td class="num">${n2(x.marketPrice)}</td>
       <td class="num ${x.pnlPct >= 0 ? 'up' : 'down'}">${pctTxt(x.pnlPct)}</td>
-      <td class="num ${mode === 'trail' ? 'up' : 'down'}">${line != null ? n2(line) : '--'}</td>
-      <td class="st-reason">${line != null
-        ? `<div class="reason-mini sell">卖出理由：由 <b>${mode === 'trail' ? '移动止盈' : '破位止损'}</b> 条件触发，触发价 <b class="num">${n2(line)}</b></div>`
-        : `<div class="reason-mini sell">卖出理由：由 <b>破位止损</b> 条件触发，触发价 <b class="num">${n2(x.actionLow)}</b></div>`}</td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
   const aucNote = auc
     ? ` · <span style="color:#fb7185">撤单 ${auc.count.cancel}</span> / <span style="color:#fbbf24">已触发 ${auc.count.hit}</span> / 等待 ${auc.count.wait}`
     : '';
+  const lastScan = s.reduce((m, x) => (x.scannedAt && x.scannedAt > m ? x.scannedAt : m), '');
+  const liveNow = (() => { const { day, mins } = bjClock(); return day >= 1 && day <= 5 && ((mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900)); })();
   return `<div class="card" id="orderPad">
     <div class="card-h"><div><div class="card-t">挂单提醒 <span class="tag rd">${buyList.length + sellList.length}</span></div>
       <div class="card-s">${auc ? `9:25 竞价已刷新（${esc(bjHm(auc.at))}）· 跌破防守价撤单不接 · 击穿击球区按开盘价成交` : '今晚挂好条件单 → 明天 9:25 集合竞价看开盘价，跌破防守价立即撤单'}</div></div>
-      <span class="chip"><i class="dot"></i>${auc ? '竞价已刷新' : '每日动态更新'}</span></div>
+      <span class="chip ${liveNow ? 'ok' : ''}"><i class="dot ${liveNow ? 'live-dot' : ''}"></i>盘中 1 分钟刷新${lastScan ? ` · 更新 ${esc(bjHm(lastScan))}` : ''}</span></div>
     <div class="grid g2" style="padding:0 12px 12px">
       <div class="order-pane">
-        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距击球区 ≤3% 的观察池标的（按距离由近到远，最多 25 只）${aucNote}</div>
-        ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>现价</th><th>击球区</th><th>距离</th><th>防守价</th><th>9:25 竞价</th><th>建议股数</th></tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
+        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距挂单价（击球区）≤3% 的观察池标的（按距离由近到远，最多 25 只）${aucNote}</div>
+        ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>当前最新价</th><th>挂单价（击球区）</th><th>距离</th><th>挂单理由</th><th>9:25 竞价</th><th>防守价</th><th>建议股数</th></tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
           : '<div class="empty">今日暂无距击球区 ≤3% 的标的，无需挂买入单</div>'}
       </div>
       <div class="order-pane">
         <div class="card-s" style="margin:0 0 8px"><b style="color:#f43f5e">卖出挂单</b> · 当前持仓的次日防守单（跌破防守价或收盘破位次日开盘卖）</div>
-        ${sellList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>买入价</th><th>买入日</th><th>持有</th><th>浮动</th><th>防守价</th><th>挂单动作</th></tr></thead><tbody>${sellRows}</tbody></table></div>${orderPager(sellP, sellList.length)}`
+        ${sellList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>当前最新价</th><th>挂单价</th><th>距离</th><th>挂单理由</th><th>买入价</th><th>买入日</th><th>浮动</th></tr></thead><tbody>${sellRows}</tbody></table></div>${orderPager(sellP, sellList.length)}`
           : '<div class="empty">当前无持仓，无需挂卖出单</div>'}
       </div>
     </div>
-    <div style="padding:0 12px 12px">${foldNote('orderRules', '挂单规则与股数口径', '买入单＝价格 ≤ 击球区价买入；9:25 集合竞价结束后按开盘价刷新：开盘跌破防守价（大阳线最低价）→ 击球区失守，撤单不接；开盘在防守价与击球区之间 → 已击穿挂单买入价，条件单按开盘价成交；开盘高于击球区 → 挂单继续有效，等盘中回落。卖出单＝价格 ≤ 防守价卖出，或收盘确认破位后次日开盘卖出。建议股数按「单笔 1 万元」模拟口径计算，实盘按你自己仓位调整。')}</div>
+    <div style="padding:0 12px 12px">${foldNote('orderRules', '挂单规则与股数口径', '买入单＝价格 ≤ 挂单价（击球区价）买入；9:25 集合竞价结束后按开盘价刷新：开盘跌破防守价（大阳线最低价）→ 击球区失守，撤单不接；开盘在防守价与击球区之间 → 已击穿挂单买入价，条件单按开盘价成交；开盘高于击球区 → 挂单继续有效，等盘中回落。卖出单＝价格 ≤ 挂单价卖出，或收盘确认破位后次日开盘卖出。建议股数按「单笔 1 万元」模拟口径计算，实盘按你自己仓位调整。')}</div>
   </div>`;
 }
 const poolRefreshTip = (st, pool) => st && st.id === 'sanyin' ? '盘中 1 分钟' : isFastPool(st) ? '盘中 2.5 分钟' : (pool === 'action' ? '盘中 1 分钟' : '盘中 5 分钟');
@@ -2067,7 +2091,13 @@ async function refreshAlerts() {
     syncAlerts();
     renderTop();
     countdown();
-    if ((sigChanged || trailChanged || auctionChanged) && !S.loading && ['strategy', 'overview', 'trades', 'live'].includes(S.view)) render();
+    const needRender = (sigChanged || trailChanged || auctionChanged) && !S.loading && ['strategy', 'overview', 'trades', 'live'].includes(S.view);
+    if (needRender) render();
+    else {
+      // 盘中 1 分钟刷新：挂单提醒卡片的最新价 / 距离 / 浮盈原地更新（不重建整页）
+      const pad = document.getElementById('orderPad');
+      if (pad && !S.loading) pad.outerHTML = orderPadView();
+    }
   } catch (err) { /* 轮询失败静默 */ }
 }
 
@@ -2076,8 +2106,9 @@ setInterval(() => {
   alertTick += 1;
   const trading = !!(S.meta && S.meta.phase && S.meta.phase.open);
   const { day, mins } = bjClock();
-  const auction = day >= 1 && day <= 5 && mins >= 9 * 60 + 25 && mins < 9 * 60 + 32; // 9:25 竞价刷新窗口，加密到 1 分钟
-  if (!trading && !auction && alertTick % 5 !== 0) return;
+  // 集合竞价（9:25 起）+ 连续竞价时段：每 1 分钟刷新，不依赖 S.meta.phase 是否已更新（避免开盘瞬间滞后）
+  const session = day >= 1 && day <= 5 && ((mins >= 9 * 60 + 25 && mins < 11 * 60 + 32) || (mins >= 13 * 60 && mins < 15 * 60 + 2));
+  if (!trading && !session && alertTick % 5 !== 0) return;
   refreshAlerts();
 }, 60000);
 
