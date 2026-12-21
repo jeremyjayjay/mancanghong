@@ -26,6 +26,8 @@ async function fetchQuotes(codes, batchSize = 40) {
         price: num(f[3]),
         prevClose: num(f[4]),
         open: num(f[5]),
+        ts: f[30] || '',              // 行情时间戳 yyyymmddHHMMSS（用于判断是否为今日竞价后的行情）
+        quoteDate: String(f[30] || '').slice(0, 8),
         change: num(f[31]),
         changePct: num(f[32]),
         high: num(f[33]),

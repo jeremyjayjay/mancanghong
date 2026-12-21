@@ -178,7 +178,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'GET' && p === '/api/strategies') return sendJson(res, 200, { items: state.strategies, defs: STRATEGY_DEFS });
   if (req.method === 'GET' && p === '/api/signals') {
     const ss = state.strategyScan;
-    return sendJson(res, 200, { items: state.signals, dayLimit: state.sanyinDayLimit || null, updatedAt: state.updatedAt, scannedAt: (ss && (ss.deltaAt || ss.fullAt)) || null });
+    return sendJson(res, 200, { items: state.signals, dayLimit: state.sanyinDayLimit || null, auction: state.sanyinAuction || null, updatedAt: state.updatedAt, scannedAt: (ss && (ss.deltaAt || ss.fullAt)) || null });
   }
   if (req.method === 'GET' && p === '/api/sentiment') return sendJson(res, 200, { sentiment: state.sentiment || null, series: state.sentimentSeries || [], updatedAt: state.updatedAt });
   if (req.method === 'GET' && p === '/api/dragon') return sendJson(res, 200, { pool: state.dragonPool || null, theme: state.theme || null, updatedAt: state.updatedAt });

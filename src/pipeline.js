@@ -639,6 +639,7 @@ const sanyin = {
   lastFullAt: 0,
   lastWatchAt: 0,
   lastMarketAt: 0,
+  watching: false,
   lastError: null
 };
 
@@ -861,6 +862,57 @@ function sanyinRowConfirm(rows) {
   if (day === 0 || day === 6) return true;
   const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
   return mins >= SANYIN_CONFIRM_MINS;
+}
+
+// 集合竞价窗口（交易日 9:25–9:30）：竞价已结束、开盘价可读，用最新行情刷新观察/出手池
+function inSanyinAuction(now = new Date()) {
+  const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+  const day = bj.getUTCDay();
+  if (day === 0 || day === 6) return false;
+  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+  return mins >= 9 * 60 + 25 && mins < 9 * 60 + 30;
+}
+
+// 9:25 集合竞价结果快照：把「昨晚买入挂单」（三阴观察池距击球区 ≤3%）按今日开盘价重新判定
+//   cancel 开盘 < 防守价（大阳线最低价）→ 击球区失守，撤单不接
+//   hit    防守价 ≤ 开盘 ≤ 击球区 → 开盘已击穿挂单买入价，条件单按开盘价成交
+//   wait   开盘 > 击球区 → 挂单继续有效，等盘中回落
+// 每日只记录一次；只在 9:25:45 之后、行情时间戳已更新到今日竞价后时采集（避免抓到盘前 0.00 开盘价）
+const SANYIN_AUCTION_PAD = 3; // 与前端「挂单提醒」同一口径：距击球区 ≤3%
+function captureSanyinAuction(now = new Date()) {
+  const today = bjDateStr(now);
+  if (state.sanyinAuction && state.sanyinAuction.date === today) return false;
+  if (!inSanyinAuction(now)) return false;
+  const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+  const secOfDay = bj.getUTCHours() * 3600 + bj.getUTCMinutes() * 60 + bj.getUTCSeconds();
+  if (secOfDay < 9 * 3600 + 25 * 60 + 45) return false; // 竞价行情落地需要几秒，9:25:45 后再采集
+  const compact = today.replace(/-/g, '');
+  const items = [];
+  for (const sig of sanyin.pool.values()) {
+    if (sig.stage !== 'watch') continue;
+    if (!(Number(sig.zonePx) > 0) || sig.zoneDistPct == null || sig.zoneDistPct < 0 || sig.zoneDistPct > SANYIN_AUCTION_PAD) continue;
+    const q = sanyin.quotes.get(sig.code);
+    if (!q) continue; // 无行情（停牌）
+    const qt = String(q.ts || '');
+    if (qt.slice(0, 8) !== compact || Number(qt.slice(8, 12)) < 925) continue; // 行情未刷新到今日竞价后 → 先跳过（下一轮再试）
+    if (!(q.open > 0)) continue; // 无开盘价（停牌）
+    const open = +Number(q.open).toFixed(2);
+    const zonePx = +Number(sig.zonePx).toFixed(2);
+    const defense = sig.defense != null ? +Number(sig.defense).toFixed(2) : 0;
+    if (!(defense > 0)) continue;
+    items.push({
+      code: sig.code, name: sig.name, strategyId: sig.strategyId, strategyName: sig.strategyName,
+      open, zonePx, defense, zoneDistPct: sig.zoneDistPct, bigDate: sig.bigDate || null,
+      status: open < defense ? 'cancel' : open <= zonePx ? 'hit' : 'wait'
+    });
+  }
+  if (!items.length) return false;
+  items.sort((a, b) => a.zoneDistPct - b.zoneDistPct);
+  const count = { cancel: 0, hit: 0, wait: 0 };
+  for (const it of items) count[it.status]++;
+  state.sanyinAuction = { date: today, at: new Date().toISOString(), items, count };
+  saveSnapshot();
+  return true;
 }
 
 // 全量扫描：对全部 K 线跑 sanpo，重建跟踪集合与池子
@@ -1528,14 +1580,21 @@ async function sanyinLoad() {
 
 // 观察/出手池：盘中每 5 分钟，跟踪集合 + 池内股票行情合并重算
 async function sanyinWatchTick() {
+  if (sanyin.watching) return; // 9:25 竞价窗口 15 秒加密刷新与常规 1 分钟调度可能重叠，避免并发
   // 持仓代码一并纳入盘中行情合并与增量计算（此前只合并跟踪/池内股票，其他战法持仓的止盈线与浮盈盘中不更新）
   const codes = [...new Set([...sanyin.tracked.keys(), ...sanyin.pool.keys(), ...holdingCodes()])];
   if (!codes.length) return;
-  await sanyinMerge(codes);
-  scanSanyinCodes(codes);
-  sanyin.lastWatchAt = Date.now();
-  publishSanyin();
-  refreshHoldingsTrail(); // 持仓动态止盈线 / 浮动盈亏增量刷新
+  sanyin.watching = true;
+  try {
+    await sanyinMerge(codes);
+    scanSanyinCodes(codes);
+    captureSanyinAuction(); // 9:25 竞价结束后记录买入挂单的竞价结果（每日一次）
+    sanyin.lastWatchAt = Date.now();
+    publishSanyin();
+    refreshHoldingsTrail(); // 持仓动态止盈线 / 浮动盈亏增量刷新
+  } finally {
+    sanyin.watching = false;
+  }
 }
 
 // 盘后每 2 小时：强制重拉最新日 K（绕过 3 小时缓存），重扫检查「最新日最低价严格跌破大阳线最低价（相等不算）→ 移出全部池子」
@@ -1597,7 +1656,7 @@ function startSanyinScheduler() {
       sanyinLoad().catch(() => {});
       return;
     }
-    if (marketPhase().open) {
+    if (marketPhase().open || inSanyinAuction()) {
       if (now - sanyin.lastWatchAt >= SANYIN_TICK_MS) sanyinWatchTick().catch(() => {});
     } else if (now - sanyin.lastWatchAt >= 2 * 60 * 60 * 1000) {
       sanyinAfterCloseTick().catch(() => {}); // 盘后每 2 小时
@@ -1605,6 +1664,14 @@ function startSanyinScheduler() {
     if (now - sanyin.lastMarketAt >= SANYIN_MARKET_MS) sanyinMarketTick().catch(() => {});
   }, SANYIN_TICK_MS);
   tick.unref();
+  // 9:25 竞价窗口：加密到每 15 秒刷新一次，竞价开盘价落地后尽快生成买入挂单快照（生成后即恢复常规 1 分钟节奏）
+  const fast = setInterval(() => {
+    if (!sanyin.loaded || !inSanyinAuction()) return;
+    if (state.sanyinAuction && state.sanyinAuction.date === bjDateStr()) return;
+    if (Date.now() - sanyin.lastWatchAt < 15 * 1000) return;
+    sanyinWatchTick().catch(() => {});
+  }, 15 * 1000);
+  fast.unref();
 }
 
 // ===== 连续跌停战法（主板全市场，独立调度） =====

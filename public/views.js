@@ -41,6 +41,22 @@ const zoneTags = (x) => {
 const isFastPool = (st) => st && (st.id === 'sanyin' || st.id === 'limitdown');
 // —— 挂单提醒：把「今晚挂什么单」和「明天 9:25 怎么做」变成可执行清单 ——
 const todayStr = () => (S.sanyinDayLimit && S.sanyinDayLimit.date) || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const bjToday = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10); // 北京日期（不受本机时区影响）
+const bjClock = () => { const bj = new Date(Date.now() + 8 * 3600000); return { day: bj.getUTCDay(), mins: bj.getUTCHours() * 60 + bj.getUTCMinutes() }; };
+const bjHm = (iso) => { const d = new Date(iso); if (!(d.getTime() > 0)) return ''; const b = new Date(d.getTime() + 8 * 3600000); const p = (n) => String(n).padStart(2, '0'); return `${p(b.getUTCHours())}:${p(b.getUTCMinutes())}`; };
+// 提醒时间统一显示为北京时间（ISO 时间串转 MM-DD HH:MM；纯日期/已格式化串原样截取）
+const fmtAlertTime = (t) => {
+  const s = String(t || '');
+  if (/Z$|[+-]\d{2}:\d{2}$/.test(s)) {
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) {
+      const b = new Date(d.getTime() + 8 * 3600000);
+      const p = (n) => String(n).padStart(2, '0');
+      return `${p(b.getUTCMonth() + 1)}-${p(b.getUTCDate())} ${p(b.getUTCHours())}:${p(b.getUTCMinutes())}`;
+    }
+  }
+  return s.slice(5, 16).replace('T', ' ');
+};
 const normCode = (c) => String(c || '').toLowerCase().replace(/[^0-9]/g, '');
 // 战法池与模拟交易一致性：以模拟账户实际持仓/成交为准（execState 由后端 annotateExecStatus 统一标注）
 function boughtTag(x) {
@@ -118,11 +134,28 @@ function foldNote(key, label, html) {
 function orderPadView() {
   const s = S.signals || [];
   const t = S.trades || {};
+  // 9:25 集合竞价结果快照（后端每日采集一次）：用于标注买入挂单在竞价后的状态
+  const auc = S.sanyinAuction && S.sanyinAuction.date === bjToday() ? S.sanyinAuction : null;
+  const aucByCode = new Map(((auc && auc.items) || []).map((it) => [normCode(it.code), it]));
   // 买入：三阴观察池中「距击球区 ≤3%」的票，按距离由近到远，最多 25 只（券商条件单上限 30）
   const buyList = s
     .filter((x) => x.strategyId === 'sanyin' && x.stage === 'watch' && x.zonePx > 0 && x.zoneDistPct != null && x.zoneDistPct >= 0 && x.zoneDistPct <= 3)
     .sort((a, b) => a.zoneDistPct - b.zoneDistPct)
     .slice(0, 25);
+  // 竞价快照里的标的若已因开盘触发/破位移出观察池，仍并回表格，保证竞价结果可回看
+  if (auc) {
+    const have = new Set(buyList.map((x) => normCode(x.code)));
+    for (const it of auc.items || []) {
+      if (have.has(normCode(it.code))) continue;
+      have.add(normCode(it.code));
+      buyList.push({
+        code: it.code, name: it.name, strategyId: 'sanyin', strategyName: '三阴不破阳',
+        price: it.open, zonePx: it.zonePx, defense: it.defense, zoneDistPct: it.zoneDistPct,
+        bigDate: it.bigDate || null, __auction: true
+      });
+    }
+    buyList.sort((a, b) => (a.zoneDistPct == null ? 99 : a.zoneDistPct) - (b.zoneDistPct == null ? 99 : b.zoneDistPct));
+  }
   // 卖出挂单 = 模拟账户各战法「当前真实持仓」（holdings，受 maxPos 限制），非全部历史信号 open
   const sellList = (t.accounts || []).flatMap((a) => (a.holdings || []).map((x) => {
     const trail = x.trailLine != null && x.trailLine > 0 ? x.trailLine : null;
@@ -184,12 +217,25 @@ function orderPadView() {
     ${p.pages > 1 ? `<button data-order-page="${p.key}" data-order-nav="prev" ${p.page <= 1 ? 'disabled' : ''}>‹ 上一页</button>
     <button data-order-page="${p.key}" data-order-nav="next" ${p.page >= p.pages ? 'disabled' : ''}>下一页 ›</button>` : ''}
   </div>`;
-  const buyRows = buyShown.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
+  // 9:25 竞价状态：撤单（跌破防守价）/ 已触发（开盘击穿击球区、按开盘价成交）/ 等待（仍在击球区上方）
+  const aucCell = (x) => {
+    const a = aucByCode.get(normCode(x.code));
+    if (!a) return '<td class="num auc-cell"><span class="auc-none">--</span></td>';
+    const tag = a.status === 'cancel' ? '<span class="tag rd">撤单</span>'
+      : a.status === 'hit' ? '<span class="tag am">已触发</span>' : '<span class="tag">等待</span>';
+    return `<td class="num auc-cell"><span class="auc-open">开 ${n2(a.open)}</span> ${tag}</td>`;
+  };
+  const aucRowCls = (x) => {
+    const a = aucByCode.get(normCode(x.code));
+    return a && a.status === 'cancel' ? ' order-cancel' : a && a.status === 'hit' ? ' order-hit' : '';
+  };
+  const buyRows = buyShown.map((x) => `<tr class="clickable${aucRowCls(x)}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span>${boughtTag(x)}</td>
       <td class="num">${n2(x.price)}</td>
       <td class="num up">${x.zonePx}</td>
       <td class="num">${x.zoneDistPct}%</td>
       <td class="num">${n2(x.defense || x.bigLow || x.actionLow || x.zonePx)}</td>
+      ${aucCell(x)}
       <td class="num">${Math.max(100, Math.floor(10000 / (x.zonePx || 1) / 100) * 100)}</td>
     </tr>`).join('');
   const sellRows = sellShown.map(({ x, line, mode, strategyName }) => `<tr class="clickable ${sellLineChanged(normCode(x.code)) ? 'order-updated' : ''}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(sellHover(x, line, mode))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
@@ -203,14 +249,17 @@ function orderPadView() {
         ? `<div class="reason-mini sell">卖出理由：由 <b>${mode === 'trail' ? '移动止盈' : '破位止损'}</b> 条件触发，触发价 <b class="num">${n2(line)}</b></div>`
         : `<div class="reason-mini sell">卖出理由：由 <b>破位止损</b> 条件触发，触发价 <b class="num">${n2(x.actionLow)}</b></div>`}</td>
     </tr>`).join('');
+  const aucNote = auc
+    ? ` · <span style="color:#fb7185">撤单 ${auc.count.cancel}</span> / <span style="color:#fbbf24">已触发 ${auc.count.hit}</span> / 等待 ${auc.count.wait}`
+    : '';
   return `<div class="card" id="orderPad">
     <div class="card-h"><div><div class="card-t">挂单提醒 <span class="tag rd">${buyList.length + sellList.length}</span></div>
-      <div class="card-s">今晚挂好条件单 → 明天 9:25 集合竞价看开盘价，跌破防守价立即撤单</div></div>
-      <span class="chip"><i class="dot"></i>每日动态更新</span></div>
+      <div class="card-s">${auc ? `9:25 竞价已刷新（${esc(bjHm(auc.at))}）· 跌破防守价撤单不接 · 击穿击球区按开盘价成交` : '今晚挂好条件单 → 明天 9:25 集合竞价看开盘价，跌破防守价立即撤单'}</div></div>
+      <span class="chip"><i class="dot"></i>${auc ? '竞价已刷新' : '每日动态更新'}</span></div>
     <div class="grid g2" style="padding:0 12px 12px">
       <div class="order-pane">
-        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距击球区 ≤3% 的观察池标的（按距离由近到远，最多 25 只）</div>
-        ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>现价</th><th>击球区</th><th>距离</th><th>防守价</th><th>建议股数</th></tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
+        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距击球区 ≤3% 的观察池标的（按距离由近到远，最多 25 只）${aucNote}</div>
+        ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>现价</th><th>击球区</th><th>距离</th><th>防守价</th><th>9:25 竞价</th><th>建议股数</th></tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
           : '<div class="empty">今日暂无距击球区 ≤3% 的标的，无需挂买入单</div>'}
       </div>
       <div class="order-pane">
@@ -219,7 +268,7 @@ function orderPadView() {
           : '<div class="empty">当前无持仓，无需挂卖出单</div>'}
       </div>
     </div>
-    <div style="padding:0 12px 12px">${foldNote('orderRules', '挂单规则与股数口径', '买入单＝价格 ≤ 击球区价买入（9:25 开盘跌破防守价则撤单，不接）；卖出单＝价格 ≤ 防守价卖出，或收盘确认破位后次日开盘卖出。建议股数按「单笔 1 万元」模拟口径计算，实盘按你自己仓位调整。')}</div>
+    <div style="padding:0 12px 12px">${foldNote('orderRules', '挂单规则与股数口径', '买入单＝价格 ≤ 击球区价买入；9:25 集合竞价结束后按开盘价刷新：开盘跌破防守价（大阳线最低价）→ 击球区失守，撤单不接；开盘在防守价与击球区之间 → 已击穿挂单买入价，条件单按开盘价成交；开盘高于击球区 → 挂单继续有效，等盘中回落。卖出单＝价格 ≤ 防守价卖出，或收盘确认破位后次日开盘卖出。建议股数按「单笔 1 万元」模拟口径计算，实盘按你自己仓位调整。')}</div>
   </div>`;
 }
 const poolRefreshTip = (st, pool) => st && st.id === 'sanyin' ? '盘中 1 分钟' : isFastPool(st) ? '盘中 2.5 分钟' : (pool === 'action' ? '盘中 1 分钟' : '盘中 5 分钟');
@@ -1667,6 +1716,7 @@ async function loadAll(silent) {
     S.strategies = strategies.items || [];
     S.signals = signals.items || [];
     S.sanyinDayLimit = signals.dayLimit || null;
+    S.sanyinAuction = signals.auction || null; // 9:25 竞价快照（买入挂单按开盘价重新判定）
     S.sentiment = sentiment.sentiment || null;
     S.sentimentSeries = sentiment.series || [];
     S.dragonPool = dragon.pool || null;
@@ -1797,6 +1847,26 @@ function buildAlerts() {
       tradeMarks: true
     });
   }
+  // 9:25 竞价刷新：昨晚买入挂单按今日开盘价重新判定（撤单 / 已触发 / 继续等待）
+  const auc = S.sanyinAuction;
+  if (auc && auc.date === bjToday() && Array.isArray(auc.items) && auc.items.length) {
+    const pick = (st) => auc.items.filter((x) => x.status === st);
+    const cancel = pick('cancel');
+    const hit = pick('hit');
+    const wait = pick('wait');
+    const brief = (arr) => arr.slice(0, 6).map((x) => `${x.name} 开${n2(x.open)}`).join('、') + (arr.length > 6 ? ` 等 ${arr.length} 只` : '');
+    const parts = [];
+    if (cancel.length) parts.push(`跌破防守价需撤单 ${cancel.length} 只：${brief(cancel)}`);
+    if (hit.length) parts.push(`击穿买入价按开盘价成交 ${hit.length} 只：${brief(hit)}`);
+    if (wait.length) parts.push(`继续等待 ${wait.length} 只`);
+    out.push({
+      id: `auction:${auc.date}`,
+      type: 'auction',
+      time: auc.at || '',
+      title: `9:25 竞价刷新 · 买入挂单 ${auc.items.length} 只`,
+      desc: parts.join('；') || '竞价结果已刷新'
+    });
+  }
   let n = 0;
   for (const it of (S.alertNews || [])) {
     if (n >= 12) break;
@@ -1831,45 +1901,46 @@ function syncAlerts() {
   const panel = $('#alertPanel');
   if (panel && panel.classList.contains('open')) renderAlertPanel();
   maybePopupActionSignal();
-  maybePopupCancelOrder();
+  maybePopupAuctionOrder();
 }
 
-// 9:25 撤单提醒：集合竞价结束后，检测「昨晚建议挂单（观察池距击球区 ≤3%）」的标的中，
-// 开盘价已跌破防守价（大阳线最低价）的，弹出撤单清单；每个交易日只弹一次
-function maybePopupCancelOrder() {
+// 9:25 集合竞价刷新提醒：竞价结束后，昨晚「买入挂单」（三阴观察池距击球区 ≤3%）按今日开盘价重新判定
+//   cancel 开盘 < 防守价（大阳线最低价）→ 击球区失守，撤单不接
+//   hit    防守价 ≤ 开盘 ≤ 击球区 → 开盘已击穿挂单买入价，条件单按开盘价成交（不再是原挂单价）
+//   wait   开盘 > 击球区 → 挂单继续有效，等盘中回落
+// 每个交易日只弹一次；仅在存在撤单/已触发标的时弹窗（全部继续等待时不打扰），竞价结果同时写入消息中心
+function maybePopupAuctionOrder() {
   if (document.getElementById('sigModal')) return; // 已有弹窗时优先保留出手信号
-  const bj = new Date(Date.now() + 8 * 3600000);
-  const day = bj.getUTCDay();
-  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
-  if (day === 0 || day === 6) return;
-  if (mins < 9 * 60 + 25) return; // 9:25 前集合竞价未结束，开盘价不可靠
-  const today = `${bj.getUTCFullYear()}-${String(bj.getUTCMonth() + 1).padStart(2, '0')}-${String(bj.getUTCDate()).padStart(2, '0')}`;
-  const KEY = `quantum_cancel_seen_${today}`;
+  const a = S.sanyinAuction;
+  if (!a || a.date !== bjToday()) return;
+  const items = Array.isArray(a.items) ? a.items : [];
+  if (!items.length) return;
+  const KEY = `quantum_auction_seen_${a.date}`;
   try { if (localStorage.getItem(KEY)) return; } catch (err) {}
-  // 建议挂单口径：三阴观察池中距击球区 ≤3%（与 orderPadView 一致），开盘价跌破防守价 → 撤单
-  const list = (S.signals || []).filter((x) =>
-    x.strategyId === 'sanyin' && x.stage === 'watch' &&
-    x.zoneDistPct != null && x.zoneDistPct >= 0 && x.zoneDistPct <= 3 &&
-    x.open != null && x.open > 0 && x.defense != null && x.defense > 0 &&
-    x.open < x.defense
-  );
-  if (!list.length) return;
+  const cancel = items.filter((x) => x.status === 'cancel');
+  const hit = items.filter((x) => x.status === 'hit');
+  if (!cancel.length && !hit.length) return; // 全部继续等待，不弹窗打扰
   try { localStorage.setItem(KEY, '1'); } catch (err) {}
-  const rows = list.map((x) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #1e293b">
-      <div><div style="font-weight:600;color:#e2e8f0">${esc(x.name)} <span style="font-size:11px;color:#94a3b8">${esc(String(x.code).toUpperCase())}</span></div>
-      <div style="font-size:12px;color:#94a3b8">开盘 ${n2(x.open)} 已跌破防守价 ${n2(x.defense)}（大阳线最低价）</div></div>
-      <div style="text-align:right"><span class="tag rd" style="margin:0">建议撤单</span><div style="font-size:12px;color:#6f8199">击球区 ${n2(x.zonePx)}</div></div>
-    </div>`).join('');
+  const row = (x) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #1e293b">
+      <div style="min-width:0">
+        <div style="font-weight:600;color:#e2e8f0">${esc(x.name)} <span style="font-size:11px;color:#94a3b8">${esc(String(x.code).toUpperCase())}</span></div>
+        <div style="font-size:12px;color:#94a3b8">开盘 ${n2(x.open)} · 击球区 ${n2(x.zonePx)} · 防守价 ${n2(x.defense)}</div>
+      </div>
+      <div style="text-align:right;white-space:nowrap"><span class="tag ${x.status === 'cancel' ? 'rd' : 'am'}" style="margin:0">${x.status === 'cancel' ? '撤单不接' : '按开盘价成交'}</span></div>
+    </div>`;
+  const waitN = items.length - cancel.length - hit.length;
   const mask = document.createElement('div');
   mask.id = 'sigModal';
   mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(8,12,20,.72);display:flex;align-items:center;justify-content:center';
-  mask.innerHTML = `<div style="width:min(92vw,460px);background:#0f172a;border:1px solid #1e293b;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden">
-    <div style="padding:14px 18px;background:linear-gradient(90deg,#7c2d12,#9a3412);color:#fee2e2;font-weight:700">9:25 建议撤单 · 开盘跌破防守价</div>
-    <div style="padding:16px 18px;max-height:52vh;overflow:auto">
-      <div style="font-size:12px;color:#cbd5e1;line-height:1.7;margin-bottom:8px">以下昨日挂单标的，集合竞价后<b style="color:#fca5a5">开盘价已跌破大阳线最低价（防守价）</b>，击球区失守，按规则不接。请在 <b>9:30 前</b>对照撤单：</div>
-      ${rows}
+  mask.innerHTML = `<div style="width:min(92vw,470px);background:#0f172a;border:1px solid #1e293b;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden">
+    <div style="padding:14px 18px;background:linear-gradient(90deg,#713f12,#854d0e);color:#fef3c7;font-weight:700">9:25 竞价刷新 · 买入挂单</div>
+    <div style="padding:14px 18px;max-height:54vh;overflow:auto">
+      <div style="font-size:12px;color:#cbd5e1;line-height:1.7;margin-bottom:6px">集合竞价已结束，开盘价已刷新。请对照券商条件单处理：</div>
+      ${cancel.length ? `<div style="font-size:12px;font-weight:700;color:#fda4af;margin:6px 0 2px">跌破防守价 · 撤单不接（${cancel.length}）</div>${cancel.map(row).join('')}` : ''}
+      ${hit.length ? `<div style="font-size:12px;font-weight:700;color:#fcd34d;margin:10px 0 2px">击穿挂单买入价 · 条件单按开盘价成交（${hit.length}）</div>${hit.map(row).join('')}` : ''}
+      ${waitN ? `<div style="font-size:12px;color:#94a3b8;margin-top:8px">其余 ${waitN} 只开盘仍在击球区上方，挂单继续有效，等盘中回落。</div>` : ''}
     </div>
-    <div style="padding:0 18px 18px"><button id="sigModalOk" style="width:100%;padding:11px;border:0;border-radius:10px;background:#f43f5e;color:#fff;font-weight:700;font-size:14px;cursor:pointer">我已对照撤单</button></div>
+    <div style="padding:0 18px 18px"><button id="sigModalOk" style="width:100%;padding:11px;border:0;border-radius:10px;background:#f59e0b;color:#04120a;font-weight:700;font-size:14px;cursor:pointer">知道了</button></div>
   </div>`;
   document.body.appendChild(mask);
   document.getElementById('sigModalOk').onclick = () => mask.remove();
@@ -1923,7 +1994,7 @@ function renderAlertPanel() {
   if (!el) return;
   const items = S.alerts || [];
   const unread = items.filter((x) => !x.read).length;
-  const typeLabel = { action: '出手', trade: '止盈止损', news: '会议', trail: '止盈线' };
+  const typeLabel = { action: '出手', trade: '止盈止损', news: '会议', trail: '止盈线', auction: '竞价' };
   el.innerHTML = `<div class="alert-h"><b>消息提醒</b><span>${unread} 条未读 / 共 ${items.length} 条</span>
       <button class="alert-mini" data-alert-read-all ${unread ? '' : 'disabled'}>全部已读</button></div>
     <div class="alert-list">${items.length ? items.map((a) => `<div class="alert-item ${a.read ? 'read' : ''} clickable" data-alert-id="${esc(a.id)}"${a.code ? ` data-stock="${esc(a.code)}" data-name="${esc(a.name || '')}" data-big-date="${esc(a.bigDate || '')}" data-strategy="${esc(a.strategyName || '')}"${a.tradeMarks ? ' data-trade-marks="1"' : ''}${a.stopLines && a.stopLines.length ? ` data-stop="${esc(JSON.stringify(a.stopLines))}"` : ''}` : ''}${a.url ? ` data-url="${esc(a.url)}"` : ''}>
@@ -1932,7 +2003,7 @@ function renderAlertPanel() {
         <div class="alert-t"><span class="alert-type ${a.type}">${typeLabel[a.type] || '提醒'}</span>${esc(a.title)}${a.read ? '' : '<span class="alert-new">NEW</span>'}</div>
         <div class="alert-d">${esc(a.desc)}</div>
         ${a.reasonSide ? tradeReasonHtml(a.reasonSide, a.reasonCond, a.reasonPrice, '', true) : ''}
-        <div class="alert-time">${esc(String(a.time || '').slice(5, 16).replace('T', ' '))}</div>
+        <div class="alert-time">${esc(fmtAlertTime(a.time))}</div>
       </div>
     </div>`).join('') : '<div class="empty">暂无提醒，出手信号 / 止盈止损 / 重磅会议会自动推送</div>'}</div>
     <div class="alert-f">盘中每 1 分钟刷新 · 已读状态保存在本机浏览器</div>`;
@@ -1975,16 +2046,19 @@ async function refreshAlerts() {
       api('/api/meta'), api('/api/signals'), api('/api/trades'), api('/api/news?limit=200')
     ]);
     const sigChanged = (sig.scannedAt || '') !== (S.signalsUpdatedAt || '');
+    const prevAuction = JSON.stringify(S.sanyinAuction || null);
     S.meta = meta;
     S.signals = sig.items || [];
     S.signalsUpdatedAt = sig.scannedAt || S.signalsUpdatedAt;
+    S.sanyinAuction = sig.auction || null;
+    const auctionChanged = JSON.stringify(S.sanyinAuction || null) !== prevAuction;
     S.trades = trades || S.trades;
     S.alertNews = (news && news.items) || [];
     const trailChanged = syncTrailLine(); // 盘中每 1 分钟也检测止盈线上移（原先只在整页加载时检测）
     syncAlerts();
     renderTop();
     countdown();
-    if ((sigChanged || trailChanged) && !S.loading && ['strategy', 'overview', 'trades', 'live'].includes(S.view)) render();
+    if ((sigChanged || trailChanged || auctionChanged) && !S.loading && ['strategy', 'overview', 'trades', 'live'].includes(S.view)) render();
   } catch (err) { /* 轮询失败静默 */ }
 }
 
@@ -1992,7 +2066,9 @@ let alertTick = 0;
 setInterval(() => {
   alertTick += 1;
   const trading = !!(S.meta && S.meta.phase && S.meta.phase.open);
-  if (!trading && alertTick % 5 !== 0) return;
+  const { day, mins } = bjClock();
+  const auction = day >= 1 && day <= 5 && mins >= 9 * 60 + 25 && mins < 9 * 60 + 32; // 9:25 竞价刷新窗口，加密到 1 分钟
+  if (!trading && !auction && alertTick % 5 !== 0) return;
   refreshAlerts();
 }, 60000);
 
