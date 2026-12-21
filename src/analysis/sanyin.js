@@ -92,16 +92,14 @@ function locate(rows, bj, i, p) {
   return { broken: false, actionIdx: -1, gapBreak: false, zonePx, shadeCount, deep, lowest, yins, lastYinIdx, watchOk: shrunk(), segMaxVol };
 }
 
-// opts.confirmToday：当日（最新一根K线）是否已到尾盘确认时点 14:45（盘后/非交易日为 true）
 // 买入＝击球区：击球区上沿 = 大阳线最低价 ×(1+zonePct%)（默认 +2%）
 //   出手池：最新一日最低价回落进入击球区，且回调段已完成（≥shadeDays 根阴线 + 最近一根阴线缩量）
-//           —— 不等确认阳线，价格一进击球区就出手（止损位离买入价约 2%，用小止损换上车概率）
+//           —— 不等确认阳线、也不等 14:45：盘中价格一进击球区就出手（止损位离买入价约 2%，用小止损换上车概率）
 //   观察池：结构未破、缩量回调已完成、现价距击球区 ≤ watchDistPct%（默认 8%）→ 预警，等价格回落
-function sanpo(rows, p, opts = {}) {
+function sanpo(rows, p) {
   const i = rows.length - 1;
   if (i < 3) return null; // 最少 4 根：涨停大阳 + 回调
   const lookback = p.lookbackDays || 10; // 大阳必须出现在近 10 个交易日内，更早的自动清理出池
-  const confirmToday = opts.confirmToday !== false;
 
   // 0) 价格门槛：最新收盘价高于 maxPrice（默认 50 元）的标的直接排除，不进观察池也不出手
   const maxPrice = p.maxPrice != null ? p.maxPrice : 50;
@@ -150,25 +148,6 @@ function sanpo(rows, p, opts = {}) {
     if (t < i) return null; // 击球区已在更早的一天触及（那笔买入已发生）→ 移出池
     const a = rows[t];
     const zoneTouch = `盘中最低 ${a.low.toFixed(2)} 回落进入击球区 ${zonePx}（大阳线最低价 ${big.low.toFixed(2)} +${zonePct}%）`;
-    if (!confirmToday) {
-      return {
-        ...base,
-        stage: 'watch',
-        pendingConfirm: true,
-        zoneHit: true,
-        zoneDistPct: 0,
-        score: Math.min(88, Math.round(70 + (1 - Math.min(1, volPct / 100)) * 10)),
-        actionDate: a.date,
-        actionClose: Number(a.close.toFixed(2)),
-        actionLow: Number(a.low.toFixed(2)),
-        reason: [
-          `${bigText}，随后回调 ${shadeCount} 根阴线（可夹阳线），最低下探 ${lowest}，最近一根阴线 ${lastYinIdxW >= 0 ? rows[lastYinIdxW].date : '--'} 量能 ${lastYinVol} 非回调段最高（段内最高 ${segMaxVol}）→ 缩量回调完成`,
-          `今日 ${a.date} ${zoneTouch} → 已进入击球区（买入价约 ${Math.min(a.open, zonePx).toFixed(2)}，防守线 ${big.low.toFixed(2)}，止损幅度约 ${zonePct}%）`,
-          '当前为盘中时段，尾盘 14:45 才做最终排序确认（每日最多 3 笔，按当日实体强度排序）→ 观察池（待确认）'
-        ],
-        tags: [isLimitUp ? '涨停大阳' : '大阳未破', '缩量回调', '进入击球区', '尾盘待确认']
-      };
-    }
     const bodyPct = a.open > 0 ? ((a.close - a.open) / a.open) * 100 : 0;
     return {
       ...base,
@@ -181,10 +160,10 @@ function sanpo(rows, p, opts = {}) {
       actionLow: Number(a.low.toFixed(2)),
       reason: [
         `${bigText}，随后回调 ${shadeCount} 根阴线（可夹阳线），最低下探 ${lowest}，最近一根阴线 ${lastYinIdxW >= 0 ? rows[lastYinIdxW].date : '--'} 量能 ${lastYinVol} 非回调段最高（段内最高 ${segMaxVol}）→ 缩量回调完成`,
-        `${a.date} ${zoneTouch} → 击球区出手：买入价约 ${Math.min(a.open, zonePx).toFixed(2)}（收盘 ${a.close.toFixed(2)}，当日实体 ${bodyPct.toFixed(2)}%），防守线＝大阳线最低价 ${big.low.toFixed(2)}（止损幅度约 ${zonePct}%）`,
-        `尾盘 14:45 按当日实体强度排序取前 3 笔（排序结果见出手池）；结果跟踪：收盘涨过买入价 = 兑现计胜，收盘跌破 ${big.low.toFixed(2)} 未收回 = 破位计负`
+        `${a.date} ${zoneTouch} → 击球区出手：买入价约 ${Math.min(a.open, zonePx).toFixed(2)}（现价 ${a.close.toFixed(2)}，当日实体 ${bodyPct.toFixed(2)}%），防守线＝大阳线最低价 ${big.low.toFixed(2)}（止损幅度约 ${zonePct}%）`,
+        `盘中触及即出手（每日最多 5 笔、先触及先买，名额排序见出手池）；结果跟踪：涨过买入价 = 兑现计胜，跌破 ${big.low.toFixed(2)} 未收回 = 破位计负`
       ],
-      tags: [isLimitUp ? '涨停大阳' : '大阳未破', '缩量回调', '进入击球区', '尾盘14:45出手']
+      tags: [isLimitUp ? '涨停大阳' : '大阳未破', '缩量回调', '进入击球区', '盘中触及即出手']
     };
   }
 

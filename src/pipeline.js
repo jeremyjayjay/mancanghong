@@ -853,18 +853,6 @@ async function sanyinMerge(codes) {
   }
 }
 
-// 当日（最新一根K线）击球区信号是否已到尾盘决策时点：
-//   最新 K 线非当日（历史）→ 天然已确认；最新 K 线为当日 → 交易日 14:45 后 / 盘后确认，14:45 前不确认
-function sanyinRowConfirm(rows) {
-  const last = rows[rows.length - 1];
-  if (!last || last.date !== bjDateStr()) return true;
-  const bj = new Date(Date.now() + 8 * 3600 * 1000);
-  const day = bj.getUTCDay();
-  if (day === 0 || day === 6) return true;
-  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
-  return mins >= SANYIN_CONFIRM_MINS;
-}
-
 // 集合竞价窗口（交易日 9:25–9:30）：竞价已结束、开盘价可读，用最新行情刷新观察/出手池
 function inSanyinAuction(now = new Date()) {
   const bj = new Date(now.getTime() + 8 * 3600 * 1000);
@@ -929,7 +917,7 @@ function scanSanyinAll() {
     if (bigDate) tracked.set(code, bigDate);
     let r = null;
     try {
-      r = sanpo(rows, p, { confirmToday: sanyinRowConfirm(rows) });
+      r = sanpo(rows, p);
     } catch {
       r = null;
     }
@@ -960,7 +948,7 @@ function scanSanyinCodes(codes) {
     else sanyin.tracked.delete(code);
     let r = null;
     try {
-      r = sanpo(rows, p, { confirmToday: sanyinRowConfirm(rows) });
+      r = sanpo(rows, p);
     } catch {
       r = null;
     }
