@@ -32,10 +32,10 @@
 
 const { isBigBar, prevLimitDownBlocked } = require('./sanyin');
 
-// 交易费用口径：佣金万 1（买卖双边，单笔最低 5 元）+ 印花税千 1（仅卖出）
+// 交易费用口径：佣金万 1（买卖双边，单笔最低 5 元）+ 印花税千 0.5（仅卖出，2023-08-28 起减半执行）
 const COMMISSION_RATE = 0.0001;
 const COMMISSION_MIN = 5;
-const STAMP_RATE = 0.001;
+const STAMP_RATE = 0.0005;
 const feeRound = (v) => +Number(v).toFixed(2);
 const buyFee = (amount) => (amount > 0 ? Math.max(COMMISSION_MIN, feeRound(amount * COMMISSION_RATE)) : 0);
 const sellFee = (amount) => (amount > 0 ? feeRound(Math.max(COMMISSION_MIN, amount * COMMISSION_RATE) + amount * STAMP_RATE) : 0);
@@ -375,7 +375,7 @@ function simulateTrades(rows, p, R, meta) {
       tr.sellDate = rows[exitIdx].date;
       tr.sellPrice = +(tr.exitPrice != null ? tr.exitPrice : rows[exitIdx].close).toFixed(2); // 盘中触发按条件单动态价成交；时间止损按收盘价
       tr.holdDays = exitIdx - t;
-      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千1
+      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千0.5
       const proceeds = feeRound(sellProceeds(tr.shares, tr.sellPrice));
       const costAmt = feeRound(buyCost(tr.shares, tr.buyPrice));
       tr.pnl = +(proceeds - costAmt).toFixed(2);
@@ -474,7 +474,7 @@ function simulateByEngine(rows, R, meta, detect, buyPriceFn, exitFn) {
       tr.sellDate = rows[exitIdx].date;
       tr.sellPrice = +(tr.exitPrice != null ? tr.exitPrice : rows[exitIdx].close).toFixed(2); // 盘中触发按条件单动态价成交；时间止损按收盘价
       tr.holdDays = exitIdx - i;
-      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千1
+      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千0.5
       const proceeds = feeRound(sellProceeds(tr.shares, tr.sellPrice));
       const costAmt = feeRound(buyCost(tr.shares, tr.buyPrice));
       tr.pnl = +(proceeds - costAmt).toFixed(2);
@@ -558,7 +558,7 @@ function applyDailyLimit(plans, limit = 3) {
 // 口径：起始 initial 元，从 startDate 起建仓；最多同时持 maxPos 只；单只上限 posPct × 当日账户权益
 //       （方案B分级：强信号满仓 posPct、弱信号减半，见 signalGrade）；
 //       先处理当日卖出（释放资金与仓位）、再处理当日买入（收盘价成交）；剩余现金不计息
-//       买卖现金均扣交易费用（佣金万 1 双边、单笔最低 5 元 + 印花税千 1 卖出）
+//       买卖现金均扣交易费用（佣金万 1 双边、单笔最低 5 元 + 印花税千 0.5 卖出）
 function simulateAccount(plans, opts = {}) {
   const initial = opts.initial != null ? opts.initial : 100000;
   const maxPos = opts.maxPos != null ? opts.maxPos : 10;

@@ -187,7 +187,7 @@ function simulateYaogu(rows, params, meta, R = {}) {
       tr.sellDate = rows[exitIdx].date;
       tr.sellPrice = +(tr.exitPrice != null ? tr.exitPrice : rows[exitIdx].close).toFixed(2);
       tr.holdDays = exitIdx - i;
-      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千1
+      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千0.5
       const proceeds = +sellProceeds(tr.shares, tr.sellPrice).toFixed(2);
       const costAmt = +buyCost(tr.shares, tr.buyPrice).toFixed(2);
       tr.pnl = +(proceeds - costAmt).toFixed(2);
