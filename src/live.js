@@ -338,15 +338,29 @@ function periodRange(period, date) {
 
 const avg = (arr, f) => (arr.length ? arr.reduce((s, x) => s + f(x), 0) / arr.length : 0);
 
-function review(period = 'week', date = bjToday()) {
+// 战法名 → 稳定 ASCII 键（djb2）：账本里战法是自由文本，中文直接放进 URL 查询串会被部分网关/代理判 400
+function strategyKey(name) {
+  let h = 5381;
+  const s = String(name || '');
+  for (let i = 0; i < s.length; i++) h = (((h << 5) + h) + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+function review(period = 'week', date = bjToday(), strategy = 'all') {
   const p = ['day', 'week', 'month'].includes(period) ? period : 'week';
   const { from, to, label } = periodRange(p, date);
   const db = load();
-  const rows = db.positions.map((x) => computePosition(x, to));
+  // 战法筛选：参数可以是稳定键（前端用）或战法原名（接口直调）；all = 不筛选
+  const strategyNames = [...new Set(db.positions.map((x) => String(x.strategy || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh'));
+  const raw = typeof strategy === 'string' ? strategy.trim() : '';
+  const picked = raw && raw !== 'all' ? (strategyNames.find((n) => strategyKey(n) === raw) || raw) : 'all';
+  const stratName = picked === 'all' ? '全部战法' : picked;
+  const posList = picked === 'all' ? db.positions : db.positions.filter((x) => String(x.strategy || '').trim() === picked);
+  const rows = posList.map((x) => computePosition(x, to));
   const closed = rows.filter((x) => x.closed && x.sellDate >= from && x.sellDate <= to);
   const opened = rows.filter((x) => x.buyDate >= from && x.buyDate <= to);
   const openNow = rows.filter((x) => !x.closed);
-  const account = summarize(db.positions, db.account);
+  const account = summarize(posList, db.account);
 
   const win = closed.filter((x) => x.pnl > 0);
   const loss = closed.filter((x) => x.pnl <= 0);
@@ -425,7 +439,7 @@ function review(period = 'week', date = bjToday()) {
     wrong.push({ key: 'lowwin', title: `胜率仅 ${stats.winRate}%`, detail: `${closed.length} 笔里只赢了 ${win.length} 笔，进场时点或标的选择有问题。` });
     advice.push({ key: 'lowwin', title: '减少出手次数，只做最强信号', detail: '把当日出手控制在 1~2 笔，优先做主流题材、强势板块中的标的。' });
   }
-  if (stats.profitFactor != null && stats.profitFactor < 1) {
+  if (closed.length && stats.profitFactor != null && stats.profitFactor < 1) {
     wrong.push({ key: 'pf', title: `盈亏比 ${stats.profitFactor}`, detail: '总盈利不足以覆盖总亏损，长期必亏。' });
     advice.push({ key: 'pf', title: '降低试错成本', detail: '把单笔仓位降到账户的 10% 以内，先修正盈亏比再考虑放大。' });
   }
@@ -470,6 +484,9 @@ function review(period = 'week', date = bjToday()) {
   return {
     period: p,
     date,
+    strategy: picked === 'all' ? 'all' : strategyKey(picked),
+    strategyName: stratName,
+    strategies: strategyNames.map((n) => ({ key: strategyKey(n), name: n })),
     range: { from, to, label },
     stats,
     score,
@@ -506,12 +523,13 @@ function aiEnabled() {
   return llm.enabled();
 }
 
-async function aiReview(period = 'week', date) {
-  const report = review(period, date);
+async function aiReview(period = 'week', date, strategy = 'all') {
+  const report = review(period, date, strategy);
   const s = report.stats;
   const payload = {
     周期: report.range.label,
     区间: `${report.range.from} 至 ${report.range.to}`,
+    战法筛选: report.strategyName,
     规则引擎初判: { 纪律评分: report.score, 等级: report.grade },
     统计: {
       平仓笔数: s.closedCount,

@@ -3964,9 +3964,25 @@ function liveBookView(d) {
 
 function liveReviewView() {
   const period = S.reviewPeriod || 'week';
+  const curStrat = S.reviewStrategy || 'all';
+  // 战法名（账本自由文本）→ 稳定 ASCII 键，避免中文进 URL 查询串（服务端 strategyKey 同算法）
+  const stratKey = (name) => {
+    let h = 5381;
+    const s = String(name || '');
+    for (let i = 0; i < s.length; i++) h = (((h << 5) + h) + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  };
+  const stratOpts = [...new Set([...((S.live && S.live.open) || []), ...((S.live && S.live.closed) || [])]
+    .map((x) => String(x.strategy || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'zh'))
+    .map((name) => ({ key: stratKey(name), name }));
   const head = `<div class="live-tabs">
     ${LIVE_PERIODS.map(([k, l]) => `<button class="f-chip ${period === k ? 'on' : ''}" data-review-period="${k}">${l}</button>`).join('')}
     <input class="live-date" type="date" value="${esc(S.reviewDate || todayStr())}" data-review-date="1">
+    <select class="trade-sel" data-review-strategy aria-label="按战法筛选">
+      <option value="all"${curStrat === 'all' ? ' selected' : ''}>全部战法</option>
+      ${stratOpts.map((s) => `<option value="${esc(s.key)}"${curStrat === s.key ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}
+    </select>
     <button class="btn sm" data-review-reload="1">${icon('refresh-cw')}重新生成</button>
   </div>`;
   const r = S.review;
@@ -3982,7 +3998,7 @@ function liveReviewView() {
   return `${head}
   <div class="card mt">
     <div class="card-h"><div><div class="card-t">${esc(r.range.label)} · 复盘结论</div>
-      <div class="card-s">共平仓 ${st.closedCount} 笔 · 本期新开 ${st.openedCount} 笔 · 报告由规则引擎依据账本数据生成</div></div>
+      <div class="card-s">共平仓 ${st.closedCount} 笔 · 本期新开 ${st.openedCount} 笔${r.strategy && r.strategy !== 'all' ? ` · 战法筛选：${esc(r.strategyName || '')}` : ''} · 报告由规则引擎依据账本数据生成</div></div>
       <span class="chip ${r.score >= 85 ? 'ok' : r.score >= 55 ? 'warn' : 'err'}">${esc(r.grade)} ${r.score} 分</span></div>
     <div class="live-score">
       <div class="live-score-bar"><i class="${r.score >= 85 ? 'ok' : r.score >= 55 ? 'mid' : 'low'}" style="width:${r.score}%"></i></div>
@@ -4031,9 +4047,10 @@ function liveReviewView() {
   <div class="card mt">
     <div class="card-h"><div><div class="card-t">本期平仓明细</div><div class="card-s">复盘数据来源，逐笔可核对</div></div></div>
     ${r.closed.length ? `<div class="live-table-wrap"><table class="st-table live-table">
-      <thead><tr><th>标的</th><th>买入日</th><th>成本价</th><th>卖出日</th><th>卖出价</th><th>股数</th><th>已实现</th><th>收益率</th><th>持有</th></tr></thead>
+      <thead><tr><th>标的</th><th>战法</th><th>买入日</th><th>成本价</th><th>卖出日</th><th>卖出价</th><th>股数</th><th>已实现</th><th>收益率</th><th>持有</th></tr></thead>
       <tbody>${r.closed.map((p) => `<tr>
         <td class="live-td-name"><div class="live-nm">${esc(p.name || p.code)}</div><div class="live-cd">${esc(String(p.code).toUpperCase())}</div></td>
+        <td>${esc(p.strategy || '--')}</td>
         <td class="num">${esc(p.buyDate)}</td><td class="num">${n2(p.buyPrice)}</td>
         <td class="num">${esc(p.sellDate || '--')}</td><td class="num">${n2(p.sellPrice)}</td>
         <td class="num">${p.shares}</td><td class="num ${cls(p.pnl)}">${signed(p.pnl)}</td>
@@ -4074,7 +4091,7 @@ async function loadAiReview() {
   S.aiReview = null;
   render();
   try {
-    const body = { period: S.reviewPeriod };
+    const body = { period: S.reviewPeriod, strategy: S.reviewStrategy || 'all' };
     if (S.reviewDate) body.date = S.reviewDate;
     S.aiReview = await liveReq('/api/live/review/ai', {
       method: 'POST',
@@ -4150,7 +4167,7 @@ async function loadReview(period, silent) {
   if (!silent) { S.review = null; S.aiReview = null; render(); }
   S.reviewLoading = true;
   try {
-    const q = new URLSearchParams({ period: S.reviewPeriod });
+    const q = new URLSearchParams({ period: S.reviewPeriod, strategy: S.reviewStrategy || 'all' });
     if (S.reviewDate) q.set('date', S.reviewDate);
     S.review = await liveReq(`/api/live/review?${q}`);
   } catch (err) {
@@ -4243,6 +4260,13 @@ document.addEventListener('change', async (e) => {
   const dateInp = e.target.closest('[data-review-date]');
   if (dateInp) {
     S.reviewDate = dateInp.value || null;
+    await loadReview(S.reviewPeriod);
+    return;
+  }
+  const revStrat = e.target.closest('[data-review-strategy]');
+  if (revStrat) {
+    S.reviewStrategy = revStrat.value || 'all';
+    S.aiReview = null;
     await loadReview(S.reviewPeriod);
     return;
   }

@@ -225,12 +225,13 @@ async function handleApi(req, res, url) {
   if (req.method === 'GET' && p === '/api/live/review') {
     const period = url.searchParams.get('period') || 'week';
     const date = url.searchParams.get('date') || '';
-    return sendJson(res, 200, live.review(period, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined));
+    const strategy = url.searchParams.get('strategy') || 'all';
+    return sendJson(res, 200, live.review(period, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined, strategy));
   }
   if (req.method === 'POST' && p === '/api/live/review/ai') {
     const body = await readBody(req);
     try {
-      return sendJson(res, 200, await live.aiReview(body.period, body.date));
+      return sendJson(res, 200, await live.aiReview(body.period, body.date, body.strategy));
     } catch (err) {
       return sendJson(res, 400, { error: err.message });
     }
