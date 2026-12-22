@@ -921,6 +921,10 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .src-table th[data-ts]:hover{color:#38bdf8}
 .src-table th[data-ts] .si{font-style:normal;font-size:10px;margin-left:4px;opacity:.3;color:#7b8da4}
 .src-table th[data-ts] .si.on{opacity:1;color:#38bdf8}
+.st-table th[data-os]{cursor:pointer;user-select:none;white-space:nowrap}
+.st-table th[data-os]:hover{color:#38bdf8}
+.st-table th[data-os] .si{font-style:normal;font-size:10px;margin-left:4px;opacity:.3;color:#7b8da4}
+.st-table th[data-os] .si.on{opacity:1;color:#38bdf8}
 
 /* ================= 实盘记录 ================= */
 .live-tabs{display:flex;align-items:center;gap:8px;margin:14px 0 0;flex-wrap:wrap}
@@ -1071,7 +1075,7 @@ body{font-size:var(--fs-sm);line-height:1.6;
 .theme-strength small,.ts-idx,.ts-code,.pt-row span:last-child,.pt-rank,
 .pool-scan.winrate i,.alert-badge,.alert-type,.alert-time,.alert-f,.st-g-arrow,
 .fold-note>summary:before,.ma-set-h span,.skip-detail summary::after,.skip-list,
-.src-table th[data-ts] .si,.live-risk,.live-ai-foot{font-size:12.5px}
+.src-table th[data-ts] .si,.st-table th[data-os] .si,.live-risk,.live-ai-foot{font-size:12.5px}
 /* ==================== 设计系统 v2.1 结束 ==================== */
 
 /* ==================== 设计系统 v2.2 · 表格与双栏 ==================== */

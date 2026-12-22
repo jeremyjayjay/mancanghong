@@ -222,10 +222,6 @@ function orderPadView() {
     S.orderPage[key] = page;
     return { key, page, pages, start: (page - 1) * PAD_PAGE_SIZE };
   };
-  const buyP = pageOf('buy', buyList.length);
-  const sellP = pageOf('sell', sellList.length);
-  const buyShown = buyList.slice(buyP.start, buyP.start + PAD_PAGE_SIZE);
-  const sellShown = sellList.slice(sellP.start, sellP.start + PAD_PAGE_SIZE);
   const orderPager = (p, total) => `<div class="order-pager">
     <span>共 ${total} 只${p.pages > 1 ? ` · 第 ${p.page}/${p.pages} 页` : ''}</span>
     ${p.pages > 1 ? `<button data-order-page="${p.key}" data-order-nav="prev" ${p.page <= 1 ? 'disabled' : ''}>‹ 上一页</button>
@@ -256,6 +252,45 @@ function orderPadView() {
     : mode === 'trail'
       ? `移动止盈：峰值 +${n2(x.peakPct)}% → 止盈线 ${n2(line)}，跌破且未收复卖出`
       : `破位止损：收盘跌破大阳线最低价 ${n2(line)} 未收回卖出`);
+  // 表头点击排序（S.orderSort = { buy / sell: { key, dir } }）：未指定时保持默认顺序（买入按距离近→远，卖出按持仓顺序）
+  if (!S.orderSort) S.orderSort = {};
+  const sortable = (list, side, cols) => {
+    const s = S.orderSort[side];
+    const get = s && cols[s.key];
+    if (!get) return list;
+    const dir = s.dir === -1 ? -1 : 1;
+    return [...list].sort((x, y) => {
+      const a = get(x); const b = get(y);
+      if (a == null || b == null) return a === b ? 0 : (a == null ? 1 : -1); // 空值恒排最后
+      if (typeof a === 'number' && typeof b === 'number') return (a - b) * dir;
+      return String(a).localeCompare(String(b), 'zh') * dir;
+    });
+  };
+  const BUY_ORDER_COLS = {
+    name: (x) => x.name, price: (x) => x.price, zone: (x) => x.zonePx, dist: (x) => x.zoneDistPct,
+    reason: (x) => buyReasonShort(x),
+    auc: (x) => { const a = aucByCode.get(normCode(x.code)); return a ? a.open : null; },
+    defense: (x) => Number(x.defense || x.bigLow || x.actionLow || 0) || null,
+    shares: (x) => Math.max(100, Math.floor(10000 / (x.zonePx || 1) / 100) * 100)
+  };
+  const SELL_ORDER_COLS = {
+    name: (x) => x.x.name, price: (x) => x.x.marketPrice,
+    line: (x) => (x.line != null ? x.line : (x.x.actionLow != null ? x.x.actionLow : null)),
+    dist: (x) => sellDistPct(x.x, x.line),
+    reason: (x) => sellReasonShort(x.x, x.line != null ? x.line : x.x.actionLow, x.mode),
+    buy: (x) => x.x.buyPrice, bdate: (x) => x.x.buyDate, pnl: (x) => x.x.pnlPct
+  };
+  const buySorted = sortable(buyList, 'buy', BUY_ORDER_COLS);
+  const sellSorted = sortable(sellList, 'sell', SELL_ORDER_COLS);
+  const buyP = pageOf('buy', buySorted.length);
+  const sellP = pageOf('sell', sellSorted.length);
+  const buyShown = buySorted.slice(buyP.start, buyP.start + PAD_PAGE_SIZE);
+  const sellShown = sellSorted.slice(sellP.start, sellP.start + PAD_PAGE_SIZE);
+  const oh = (side, key, label) => {
+    const s = S.orderSort[side];
+    const on = !!(s && s.key === key);
+    return `<th data-os="${side}:${key}" title="点击排序，再点切换升/降序">${label}<i class="si${on ? ' on' : ''}">${on ? (s.dir === 1 ? '▲' : '▼') : '↕'}</i></th>`;
+  };
   const buyRows = buyShown.map((x) => `<tr class="clickable${aucRowCls(x)}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
       <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span>${boughtTag(x)}</td>
       <td class="num ${cls(x.changePct)}">${n2(x.price)}</td>
@@ -291,13 +326,13 @@ function orderPadView() {
       <span class="chip ${liveNow ? 'ok' : ''}"><i class="dot ${liveNow ? 'live-dot' : ''}"></i>盘中 1 分钟刷新${lastScan ? ` · 更新 ${esc(bjHm(lastScan))}` : ''}</span></div>
     <div class="grid g2" style="padding:0 12px 12px">
       <div class="order-pane">
-        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距挂单价（击球区）≤3% 的观察池标的（按距离由近到远，最多 25 只）${aucNote}</div>
-        ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>当前最新价</th><th>挂单价（击球区）</th><th>距离</th><th>挂单理由</th><th>9:25 竞价</th><th>防守价</th><th>建议股数</th></tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
+        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距挂单价（击球区）≤3% 的观察池标的（默认按距离由近到远，最多 25 只；点击表头可排序）${aucNote}</div>
+        ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr>${oh('buy', 'name', '标的')}${oh('buy', 'price', '当前最新价')}${oh('buy', 'zone', '挂单价（击球区）')}${oh('buy', 'dist', '距离')}${oh('buy', 'reason', '挂单理由')}${oh('buy', 'auc', '9:25 竞价')}${oh('buy', 'defense', '防守价')}${oh('buy', 'shares', '建议股数')}</tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
           : '<div class="empty">今日暂无距击球区 ≤3% 的标的，无需挂买入单</div>'}
       </div>
       <div class="order-pane">
-        <div class="card-s" style="margin:0 0 8px"><b style="color:#f43f5e">卖出挂单</b> · 当前持仓的次日防守单（跌破防守价或收盘破位次日开盘卖）</div>
-        ${sellList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>标的</th><th>当前最新价</th><th>挂单价</th><th>距离</th><th>挂单理由</th><th>买入价</th><th>买入日</th><th>浮动</th></tr></thead><tbody>${sellRows}</tbody></table></div>${orderPager(sellP, sellList.length)}`
+        <div class="card-s" style="margin:0 0 8px"><b style="color:#f43f5e">卖出挂单</b> · 当前持仓的次日防守单（跌破防守价或收盘破位次日开盘卖；点击表头可排序）</div>
+        ${sellList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr>${oh('sell', 'name', '标的')}${oh('sell', 'price', '当前最新价')}${oh('sell', 'line', '挂单价')}${oh('sell', 'dist', '距离')}${oh('sell', 'reason', '挂单理由')}${oh('sell', 'buy', '买入价')}${oh('sell', 'bdate', '买入日')}${oh('sell', 'pnl', '浮动')}</tr></thead><tbody>${sellRows}</tbody></table></div>${orderPager(sellP, sellList.length)}`
           : '<div class="empty">当前无持仓，无需挂卖出单</div>'}
       </div>
     </div>
@@ -3307,6 +3342,16 @@ document.addEventListener('click', (e) => {
     const [tid, key] = thSort.dataset.ts.split(':');
     const cur = S.tradeSort[tid];
     S.tradeSort[tid] = cur && cur.key === key ? { key, dir: cur.dir === 1 ? -1 : 1 } : { key, dir: 1 };
+    render();
+    return;
+  }
+  const thOrder = e.target.closest('th[data-os]');
+  if (thOrder) {
+    const [side, key] = thOrder.dataset.os.split(':');
+    if (!S.orderSort) S.orderSort = {};
+    const cur = S.orderSort[side];
+    S.orderSort[side] = cur && cur.key === key ? { key, dir: cur.dir === 1 ? -1 : 1 } : { key, dir: 1 };
+    if (S.orderPage) S.orderPage[side] = 1; // 换排序回到第 1 页
     render();
     return;
   }
