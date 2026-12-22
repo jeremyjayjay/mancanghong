@@ -1446,7 +1446,7 @@ function tradesView() {
     sh: (x) => x.shares, cost: (x) => x.cost, low: (x) => x.actionLow, hold: (x) => x.holdDays, pnl: (x) => x.pnlPct
   };
   const CLOSED_COLS = {
-    name: (x) => x.name, big: (x) => x.bigDate, sell: (x) => x.sellDate, grade: (x) => (x.grade === 'weak' ? 1 : 0), hold: (x) => x.holdDays,
+    name: (x) => x.name, big: (x) => x.bigDate, sell: (x) => x.sellDate, sdate: (x) => x.sellDate, grade: (x) => (x.grade === 'weak' ? 1 : 0), hold: (x) => x.holdDays,
     bprice: (x) => x.buyPrice, sprice: (x) => x.sellPrice, sh: (x) => x.shares,
     pnl: (x) => x.pnl, ret: (x) => x.pnlPct, exit: (x) => x.exit
   };
@@ -1587,10 +1587,10 @@ function tradesView() {
   <div class="card mt">
     <div class="card-h"><div><div class="card-t">已平仓交易明细</div><div class="card-s">成交 ${st.closed} 笔 · 未成交 ${missedSignals.length} 笔 · 全量信号 ${sigAll.length} 笔${foldNote('closedScope', '明细口径', '未成交笔为灰显（仓位/资金约束跳过），全量信号与 K 线标记一一对应；点击行查看K线（大阳 → B 买入 → S 卖出）。')}</div></div>
       <div>${Object.keys(exitText).filter((k) => st.exitDist[k]).map((k) => `<span class="tag ${EXIT_TAG[k] || ''}" style="margin-right:6px">${esc(exitText[k])} ${st.exitDist[k]}</span>`).join('')}</div></div>
-    <table class="src-table"><thead><tr>${sth('closed', 'name', '股票')}${sth('closed', 'big', '参考大阳')}${sth('closed', 'sell', '买入 → 卖出')}${sth('closed', 'grade', '信号')}${sth('closed', 'hold', '持有')}${sth('closed', 'bprice', '买价')}${sth('closed', 'sprice', '卖价')}${sth('closed', 'sh', '股数')}${sth('closed', 'pnl', '盈亏')}${sth('closed', 'ret', '收益率')}${sth('closed', 'exit', '买卖理由')}</tr></thead><tbody>
+    <table class="src-table"><thead><tr>${sth('closed', 'name', '股票')}${sth('closed', 'sdate', '平仓日期')}${sth('closed', 'sell', '买入 → 卖出')}${sth('closed', 'grade', '信号')}${sth('closed', 'hold', '持有')}${sth('closed', 'bprice', '买价')}${sth('closed', 'sprice', '卖价')}${sth('closed', 'sh', '股数')}${sth('closed', 'pnl', '盈亏')}${sth('closed', 'ret', '收益率')}${sth('closed', 'exit', '买卖理由')}</tr></thead><tbody>
       ${closedShown.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(x.bigDate)}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
         <td><b>${esc(x.name)}</b> <span style="color:#6d809b;font-size:12px">${esc(x.code)}</span></td>
-        <td>${esc(x.bigDate)}</td>
+        <td>${esc(x.sellDate || '--')}</td>
         <td>${esc(x.buyDate)} → ${esc(x.sellDate)}</td>
         <td>${gradeTag(x)}</td>
         <td class="num">${x.holdDays} 日</td>
@@ -1606,7 +1606,7 @@ function tradesView() {
       </tr>`).join('') || '<tr><td colspan="11" class="empty">暂无已平仓交易</td></tr>'}
       ${missedShown.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(x.bigDate)}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}" style="opacity:.58">
         <td><b>${esc(x.name)}</b> <span style="color:#6d809b;font-size:12px">${esc(x.code)}</span></td>
-        <td>${esc(x.bigDate || '--')}</td>
+        <td>${esc(x.sellDate || '--')}</td>
         <td>${esc(x.buyDate)} → ${esc(x.sellDate || '--')}</td>
         <td>${gradeTag(x)}</td>
         <td class="num">${x.holdDays != null ? `${x.holdDays} 日` : '--'}</td>
