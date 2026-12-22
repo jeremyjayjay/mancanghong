@@ -32,11 +32,15 @@
 
 const { isBigBar, prevLimitDownBlocked } = require('./sanyin');
 
-// 交易费用口径：佣金万 0.8（买卖双边，无最低 5 元）+ 印花税千 1（仅卖出）
-const COMMISSION_RATE = 0.00008;
+// 交易费用口径：佣金万 1（买卖双边，单笔最低 5 元）+ 印花税千 1（仅卖出）
+const COMMISSION_RATE = 0.0001;
+const COMMISSION_MIN = 5;
 const STAMP_RATE = 0.001;
-const BUY_COST_MULT = 1 + COMMISSION_RATE;
-const SELL_NET_MULT = 1 - COMMISSION_RATE - STAMP_RATE;
+const feeRound = (v) => +Number(v).toFixed(2);
+const buyFee = (amount) => (amount > 0 ? Math.max(COMMISSION_MIN, feeRound(amount * COMMISSION_RATE)) : 0);
+const sellFee = (amount) => (amount > 0 ? feeRound(Math.max(COMMISSION_MIN, amount * COMMISSION_RATE) + amount * STAMP_RATE) : 0);
+const buyCost = (shares, price) => { const amt = shares * price; return amt + buyFee(amt); };
+const sellProceeds = (shares, price) => { const amt = shares * price; return amt - sellFee(amt); };
 
 const TRADE_RULES = {
   capital: 10000,     // 每笔固定仓位（元）
@@ -371,9 +375,11 @@ function simulateTrades(rows, p, R, meta) {
       tr.sellDate = rows[exitIdx].date;
       tr.sellPrice = +(tr.exitPrice != null ? tr.exitPrice : rows[exitIdx].close).toFixed(2); // 盘中触发按条件单动态价成交；时间止损按收盘价
       tr.holdDays = exitIdx - t;
-      // 计入交易成本：买入佣金万0.8；卖出佣金万0.8 + 印花税千1（无最低5元）
-      tr.pnl = +((tr.sellPrice * SELL_NET_MULT - tr.buyPrice * BUY_COST_MULT) * tr.shares).toFixed(2);
-      tr.pnlPct = +(((tr.sellPrice * SELL_NET_MULT) / (tr.buyPrice * BUY_COST_MULT) - 1) * 100).toFixed(2);
+      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千1
+      const proceeds = feeRound(sellProceeds(tr.shares, tr.sellPrice));
+      const costAmt = feeRound(buyCost(tr.shares, tr.buyPrice));
+      tr.pnl = +(proceeds - costAmt).toFixed(2);
+      tr.pnlPct = +((proceeds / costAmt - 1) * 100).toFixed(2);
       tr.exit = exitReason;
       tr.sellReason = exitDetail(rows, exitIdx, tr, R) + (tr.deferredFrom ? `（原卖出信号日 ${tr.deferredFrom} 收盘封死跌停卖不出去，顺延至 ${rows[exitIdx].date} 才成交）` : '');
       trades.push(tr);
@@ -468,9 +474,11 @@ function simulateByEngine(rows, R, meta, detect, buyPriceFn, exitFn) {
       tr.sellDate = rows[exitIdx].date;
       tr.sellPrice = +(tr.exitPrice != null ? tr.exitPrice : rows[exitIdx].close).toFixed(2); // 盘中触发按条件单动态价成交；时间止损按收盘价
       tr.holdDays = exitIdx - i;
-      // 计入交易成本：买入佣金万0.8；卖出佣金万0.8 + 印花税千1（无最低5元）
-      tr.pnl = +((tr.sellPrice * SELL_NET_MULT - tr.buyPrice * BUY_COST_MULT) * tr.shares).toFixed(2);
-      tr.pnlPct = +(((tr.sellPrice * SELL_NET_MULT) / (tr.buyPrice * BUY_COST_MULT) - 1) * 100).toFixed(2);
+      // 计入交易成本：佣金万1（单笔最低5元）+ 卖出印花税千1
+      const proceeds = feeRound(sellProceeds(tr.shares, tr.sellPrice));
+      const costAmt = feeRound(buyCost(tr.shares, tr.buyPrice));
+      tr.pnl = +(proceeds - costAmt).toFixed(2);
+      tr.pnlPct = +((proceeds / costAmt - 1) * 100).toFixed(2);
       tr.exit = exitReason;
       tr.sellReason = exitDetail(rows, exitIdx, tr, R) + (tr.deferredFrom ? `（原卖出信号日 ${tr.deferredFrom} 收盘封死跌停卖不出去，顺延至 ${rows[exitIdx].date} 才成交）` : '');
       trades.push(tr);
@@ -550,7 +558,7 @@ function applyDailyLimit(plans, limit = 3) {
 // 口径：起始 initial 元，从 startDate 起建仓；最多同时持 maxPos 只；单只上限 posPct × 当日账户权益
 //       （方案B分级：强信号满仓 posPct、弱信号减半，见 signalGrade）；
 //       先处理当日卖出（释放资金与仓位）、再处理当日买入（收盘价成交）；剩余现金不计息
-//       买卖现金均扣交易费用（佣金万 0.8 双边 + 印花税千 1 卖出，无最低 5 元）
+//       买卖现金均扣交易费用（佣金万 1 双边、单笔最低 5 元 + 印花税千 1 卖出）
 function simulateAccount(plans, opts = {}) {
   const initial = opts.initial != null ? opts.initial : 100000;
   const maxPos = opts.maxPos != null ? opts.maxPos : 10;
@@ -624,7 +632,7 @@ function simulateAccount(plans, opts = {}) {
     for (const p of bySell.get(date) || []) {
       const h = held.get(p.__key);
       if (!h) continue;                                  // 该计划未成交（仓位满/资金不足）
-      const proceeds = h.shares * p.sellPrice * SELL_NET_MULT;
+      const proceeds = feeRound(sellProceeds(h.shares, p.sellPrice));
       cash += proceeds;
       held.delete(p.__key);
       heldCodes.delete(p.code);
@@ -651,12 +659,12 @@ function simulateAccount(plans, opts = {}) {
       const cap = posPct; // 全满仓：不再按信号强弱减半（强弱分级依赖收盘实体，属未来函数）
       const budget = Math.min(cash, equity * cap);
       let shares = Math.floor(budget / p.buyPrice / 100) * 100;
-      let cost = shares * p.buyPrice * BUY_COST_MULT;
+      let cost = feeRound(buyCost(shares, p.buyPrice));
       while (shares >= 100 && cost > cash + 1e-9) {
         shares -= 100;
-        cost = shares * p.buyPrice * BUY_COST_MULT;
+        cost = feeRound(buyCost(shares, p.buyPrice));
       }
-      if (shares < 100) { skippedCash++; skipLog.push({ date, code: p.code, name: skipName(p), reason: `资金不足（可用 ${cnyNum(budget)}，买 100 股需 ${cnyNum(p.buyPrice * BUY_COST_MULT * 100)}）` }); continue; }
+      if (shares < 100) { skippedCash++; skipLog.push({ date, code: p.code, name: skipName(p), reason: `资金不足（可用 ${cnyNum(budget)}，买 100 股需 ${cnyNum(buyCost(100, p.buyPrice))}）` }); continue; }
       cash = +(cash - cost).toFixed(2);
       held.set(p.__key, {
         plan: p,
@@ -695,7 +703,7 @@ function simulateAccount(plans, opts = {}) {
       equityAtBuy: +h.equityAtBuy.toFixed(2),
       positionPct: h.positionPct,
       pnl: +(h.shares * price - h.cost).toFixed(2),
-      pnlPct: +((price / (h.plan.buyPrice * BUY_COST_MULT) - 1) * 100).toFixed(2),
+      pnlPct: +((price / (h.cost / h.shares) - 1) * 100).toFixed(2),
       status: 'open'
     };
   });
@@ -734,4 +742,4 @@ function simulateAccount(plans, opts = {}) {
   };
 }
 
-module.exports = { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, checkExitDay, exitDetail, exitNextDay, signalGrade, trailPctFor, BUY_COST_MULT, SELL_NET_MULT };
+module.exports = { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, checkExitDay, exitDetail, exitNextDay, signalGrade, trailPctFor, buyFee, sellFee, buyCost, sellProceeds };

@@ -6,7 +6,7 @@
 //   一行 = 一个持仓；填了卖出价即视为已清仓，转入历史
 //   总资产 = 初始本金 + 已实现盈亏 + 净浮动盈亏
 //   可用现金 = 总资产 - 持仓市值
-//   费用：买卖佣金万 0.8（双边，无最低 5 元）+ 卖出印花税千 1
+//   费用：买卖佣金万 1（双边，每笔最低 5 元）+ 卖出印花税千 1
 //   浮动盈亏按「现在卖出能净落袋」计算，已扣双边费用，与实盘对账口径一致
 //   持有天数按自然日（含买入日）计算
 
@@ -33,7 +33,8 @@ function resolveDataDir() {
 const DATA_DIR = resolveDataDir();
 const FILE = path.join(DATA_DIR, 'live.json');
 
-const FEE_RATE = 0.00008;  // 佣金万 0.8（买卖双边，无最低 5 元）
+const FEE_RATE = 0.0001;   // 佣金万 1（买卖双边）
+const FEE_MIN = 5;         // 单笔最低 5 元
 const STAMP_RATE = 0.001;  // 印花税千 1（仅卖出）
 const PRICE_TTL_MS = 5 * 60 * 1000;
 
@@ -84,8 +85,8 @@ function normCode(input) {
   return `sz${d}`;
 }
 
-const buyFee = (amount) => (amount > 0 ? r2(amount * FEE_RATE) : 0);
-const sellFee = (amount) => (amount > 0 ? r2(amount * FEE_RATE + amount * STAMP_RATE) : 0);
+const buyFee = (amount) => (amount > 0 ? Math.max(FEE_MIN, r2(amount * FEE_RATE)) : 0);
+const sellFee = (amount) => (amount > 0 ? r2(Math.max(FEE_MIN, amount * FEE_RATE) + amount * STAMP_RATE) : 0);
 
 function daysBetween(from, to) {
   if (!from || !to) return 0;
