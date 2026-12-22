@@ -236,7 +236,7 @@ function exitNextDay(rows, u, tr) {
 //   前提：触发日之前回调段至少 shadeDays 根阴线、最近一根阴线为缩量（非回调段最高量）
 //   跳空开盘即跌破大阳线最低价 → 击球区失守，不接
 //   防守线＝大阳线最低价（距击球区约 2%，破位止损幅度极小）
-// p.noBuyDates：情绪高潮期日期集合（前一日全市场涨停家数 ≥ 高分位），这些日子不买
+// p.noBuyDates：不开仓日期集合（大盘开盘绿盘），这些日子不买
 // p.body1445：Map「code|date → 尾盘 14:45 实体涨幅」，有分钟级数据时用它做强度排序
 // 返回 trades[]（closed + 最后一笔 open），并统计 skippedHighPrice
 function simulateTrades(rows, p, R, meta) {
@@ -279,7 +279,7 @@ function simulateTrades(rows, p, R, meta) {
     }
     if (t < 0) { k = nextK > 0 ? nextK : (skip > 0 ? skip + 1 : k + 1); continue; }
     const a = rows[t];
-    if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 情绪高潮期不买（避免高位接刀）
+    if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 大盘开盘绿盘不买
     if (prevLimitDownBlocked(rows, t, p)) { k = t + 1; continue; } // 前日跌停且前日大盘未同步大跌：不出手
     const b1445 = p.body1445 && p.body1445.get ? p.body1445.get(`${meta.code}|${a.date}`) : undefined;
     const g = signalGrade(rows, t, b1445);

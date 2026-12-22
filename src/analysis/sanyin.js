@@ -245,7 +245,7 @@ function backtestWinrate(rows, p) {
     const a = rows[t];
     const buyPrice = Math.min(a.open, zonePx);
     if (buyPrice > maxPrice) { k = t + 1; continue; }   // 买入价高于价格上限：不计入出手统计
-    if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 情绪高潮期不买
+    if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 大盘开盘绿盘不买
     if (prevLimitDownBlocked(rows, t, p)) { k = t + 1; continue; } // 前日跌停且前日大盘未同步大跌：不出手
     res.events++;
     let result = 'pending';

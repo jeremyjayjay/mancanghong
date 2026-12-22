@@ -619,6 +619,8 @@ const SANYIN_SCHED_MS = 20 * 1000; // 调度器检查周期：每 20 秒检查�
 const SANYIN_MARKET_MS = 30 * 60 * 1000;
 const SANYIN_DAY_LIMIT = 5;      // 每日最多出手笔数（先触及先买，不按收盘实体排序）
 const SANYIN_CONFIRM_MINS = 14 * 60 + 45; // 尾盘决策时点 14:45（留 15 分钟挂单准备）
+const GREEN_OPEN_DROP_PCT = 0.1; // 沪深300 开盘跌幅 ≥ 0.1% 才视为绿盘、当日不开仓
+const isGreenOpen = (open, prevClose) => open > 0 && prevClose > 0 && ((open - prevClose) / prevClose) * 100 <= -GREEN_OPEN_DROP_PCT;
 
 const sanyin = {
   loading: false,
@@ -630,7 +632,7 @@ const sanyin = {
   pool: new Map(),      // code -> 信号对象
   quotes: new Map(),    // code -> 腾讯行情（价格/涨幅权威来源，避免K线口径偏差）
   hotDates: new Set(),  // 情绪高潮期（不买）日期集合
-  greenDates: new Set(),// 大盘开盘绿盘（不买）日期集合：沪深300 开盘 ≤ 前收
+  greenDates: new Set(),// 大盘开盘绿盘（不买）日期集合：沪深300 开盘跌幅 ≥ 0.1%
   hs300Chg: new Map(),  // 沪深300 每日涨跌幅（date → %），用于「前日跌停」准入校验
   greenAt: 0,           // greenDates / hs300Chg 最近刷新时间
   greenToday: '',       // 今日绿盘判定已用实时行情确认的日期（避免开盘后仍按缺失今日K线的旧集合判定）
@@ -691,7 +693,7 @@ function supplementDragonDoublers(poolObj, klines, nameOf) {
 const sanyinParams = () => {
   const def = (state.strategies || []).find((s) => s.id === 'sanyin');
   const p = (def && def.params) || { bigPct: 5, windowDays: 5, shadeDays: 2, maxGap: 2 };
-  return { ...p, zonePct: p.zonePct != null ? p.zonePct : 2, noBuyDates: new Set([...sanyin.hotDates, ...sanyin.greenDates]), hs300Chg: sanyin.hs300Chg };
+  return { ...p, zonePct: p.zonePct != null ? p.zonePct : 2, noBuyDates: new Set(sanyin.greenDates), hs300Chg: sanyin.hs300Chg };
 };
 
 // 短线抓妖参数：以 STRATEGY_DEFS 默认值为底，用户在页面上调整过的参数优先
@@ -725,7 +727,7 @@ function computeHotDates(klines) {
   return { dates: out, threshold, count: cnt, tradeDates: dates };
 }
 
-// 大盘开盘绿盘（沪深300 开盘价 ≤ 前收）→ 当日不开仓
+// 大盘开盘绿盘（沪深300 开盘跌幅 ≥ 0.1%）→ 当日不开仓
 // 同时计算沪深300 每日涨跌幅（前日跌停票准入校验用：前一日大盘跌幅须 ≤ -1%）
 // 9:30 集合竞价结束即可判定，属事前信号，无未来函数
 async function computeGreenDates() {
@@ -736,7 +738,7 @@ async function computeGreenDates() {
     for (let i = 1; i < bars.length; i++) {
       const prevClose = bars[i - 1].close;
       if (!(prevClose > 0)) continue;
-      if (bars[i].open <= prevClose) set.add(bars[i].date);
+      if (isGreenOpen(bars[i].open, prevClose)) set.add(bars[i].date);
       if (bars[i].close > 0) chg.set(bars[i].date, ((bars[i].close - prevClose) / prevClose) * 100);
     }
   } catch (e) { /* 历史K线失败时仍用实时行情补今日 */ }
@@ -745,7 +747,7 @@ async function computeGreenDates() {
     const q = (await fetchQuotes(['sh000300'])).get('sh000300');
     if (q && q.open > 0 && q.prevClose > 0) {
       const today = bjDateStr();
-      if (q.open <= q.prevClose) set.add(today);
+      if (isGreenOpen(q.open, q.prevClose)) set.add(today);
       else set.delete(today);
       if (q.price > 0) chg.set(today, ((q.price - q.prevClose) / q.prevClose) * 100);
     }
@@ -765,7 +767,7 @@ async function refreshTodayGreen() {
   try {
     const q = (await fetchQuotes(['sh000300'])).get('sh000300');
     if (!(q && q.open > 0 && q.prevClose > 0)) return; // 竞价开盘价尚未落地，下一轮再试
-    if (q.open <= q.prevClose) sanyin.greenDates.add(today);
+    if (isGreenOpen(q.open, q.prevClose)) sanyin.greenDates.add(today);
     else sanyin.greenDates.delete(today);
     sanyin.greenToday = today;
   } catch (e) { /* 行情失败下一轮重试 */ }
@@ -849,7 +851,6 @@ function buildSanyinSignal(code, name, r, rows) {
     dayRank: null,                                   // 今日击球区信号的实体强度排名（尾盘 14:45 定）
     dayTotal: null,
     dayPick: null,                                   // 是否在前 3 笔之内（可出手）
-    hotDay: sanyin.hotToday,                         // 今日是否情绪高潮期（高潮期不买）
     actionDate: r.actionDate || null,
     actionAt,
     actionClose: r.actionClose != null ? r.actionClose : null,
@@ -1105,7 +1106,7 @@ function refreshHoldingsTrail() {
 
 // 出手池成交状态标注（与模拟交易联动）：
 //   成交事实源 = 模拟账户 accountsByRange.all 的真实持仓/成交（holdings + trades），
-//   未成交原因 = 账户 skipLog（仓位已满/资金不足/同股已持仓）→ 情绪高潮/绿盘 → 每日名额（与 applyDailyLimit 同源）
+//   未成交原因 = 账户 skipLog（仓位已满/资金不足/同股已持仓）→ 大盘绿盘 → 每日名额（与 applyDailyLimit 同源）
 function annotateExecStatus() {
   const t = state.trades;
   const sigs = state.signals || [];
@@ -1172,9 +1173,7 @@ function annotateExecStatus() {
       const rank = x.dayRank != null ? x.dayRank : (info ? info.rank : null);
       const total = x.dayTotal != null ? x.dayTotal : (info ? info.total : null);
       const limit = info ? info.limit : (sid === 'sanyin' ? SANYIN_DAY_LIMIT : sid === 'dragonweak' ? 3 : null);
-      if (sid === 'sanyin' && sanyin.hotDates && sanyin.hotDates.has(day)) {
-        reason = '情绪高潮期 · 今日不买';
-      } else if (sid === 'sanyin' && sanyin.greenDates && sanyin.greenDates.has(day)) {
+      if (sid === 'sanyin' && sanyin.greenDates && sanyin.greenDates.has(day)) {
         reason = '大盘开盘绿盘 · 今日不开仓';
       } else if (rank != null && limit != null && rank > limit) {
         reason = `名额已满（每日 ${limit} 笔，第 ${rank}/${total || rank}）`;
@@ -1581,10 +1580,7 @@ function publishSanyin() {
     posFullCount: unfilledActions.filter((x) => !/名额/.test(x.execReason || '')).length,
     posCount: typeof posCount === 'number' ? posCount : null,
     posLimit: ACCOUNT_CFG.maxPos,
-    hotDay: sanyin.hotToday,
     greenDay: sanyin.greenDates.has(bjDateStr()), // 大盘开盘绿盘 → 今日不开仓
-    limitUpCount: sanyin.luCount,
-    limitUpThreshold: sanyin.luThreshold,
     picks: actions.map((x) => ({
       code: x.code, name: x.name, price: x.price, sigBody: x.sigBody, zonePx: x.zonePx, defense: x.defense, grade: x.grade,
       dayRank: x.dayRank, execState: x.execState, execReason: x.execReason, execPrice: x.execPrice, execMode: x.execMode || null, poolState: x.poolState
