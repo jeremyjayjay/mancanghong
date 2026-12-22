@@ -23,6 +23,7 @@ const { miniKlines } = require('./src/sources/board');
 const { fetchKlineSina, fetchMinuteKline, fetchMinuteKlineEastmoney, fetchTodayMinute } = require('./src/sources/market');
 const { state } = require('./src/store');
 const live = require('./src/live');
+const simreview = require('./src/simreview');
 
 const PORT = Number(process.env.PORT || 8000);
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -204,6 +205,22 @@ async function handleApi(req, res, url) {
   }
   if (req.method === 'GET' && p === '/api/live') {
     return sendJson(res, 200, await live.snapshot());
+  }
+  if (req.method === 'GET' && p === '/api/trades/review') {
+    const period = url.searchParams.get('period') || 'week';
+    const date = url.searchParams.get('date') || '';
+    const strategyId = url.searchParams.get('strategy') || 'all';
+    if (!state.trades) return sendJson(res, 200, null);
+    return sendJson(res, 200, simreview.review(state.trades, { period, date, strategyId }));
+  }
+  if (req.method === 'POST' && p === '/api/trades/review/ai') {
+    const body = await readBody(req);
+    try {
+      if (!state.trades) return sendJson(res, 400, { error: '模拟交易数据尚未生成' });
+      return sendJson(res, 200, await simreview.aiReview(state.trades, body || {}));
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
   }
   if (req.method === 'GET' && p === '/api/live/review') {
     const period = url.searchParams.get('period') || 'week';

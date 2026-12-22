@@ -1417,6 +1417,114 @@ function tradeStats(closed, open) {
   };
 }
 
+const TREV_PERIODS = [['day', '每日复盘'], ['week', '每周复盘'], ['month', '每月复盘']];
+
+// 模拟交易周期复盘：与实盘「周期复盘」同款结构，数据来自各战法模拟账户的真实成交
+function tradeReviewView(stratList, stratId) {
+  const period = S.trevPeriod || 'week';
+  const head = `<div class="live-tabs">
+    ${TREV_PERIODS.map(([k, l]) => `<button class="f-chip ${period === k ? 'on' : ''}" data-trev-period="${k}">${l}</button>`).join('')}
+    <input class="live-date" type="date" value="${esc(S.trevDate || todayStr())}" data-trev-date="1">
+    <select class="trade-sel" data-trev-strategy>
+      <option value="all"${stratId === 'all' ? ' selected' : ''}>全部战法</option>
+      ${stratList.map((s) => `<option value="${esc(s.id)}"${stratId === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}
+    </select>
+    <button class="btn sm" data-trev-reload="1">${icon('refresh-cw')}重新生成</button>
+  </div>`;
+  const r = S.trev;
+  if (!r) return `<div class="card mt"><div class="empty">${S.trevLoading ? '正在生成复盘报告…' : '正在读取模拟账户成交…'}</div></div>`;
+  const st = r.stats || {};
+  const exitText = r.exitText || {};
+  const stat = (label, value, tone) => `<div class="live-stat"><small>${label}</small><b class="num ${tone || ''}">${value}</b></div>`;
+  const list = (arr, clsName, emptyText) => (arr && arr.length
+    ? `<div class="live-list">${arr.map((x) => `<div class="live-item ${clsName}">
+        <div class="live-item-t">${esc(x.title)}</div><div class="live-item-d">${esc(x.detail)}</div></div>`).join('')}</div>`
+    : `<div class="empty">${emptyText}</div>`);
+  return `${head}
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">${esc(r.range.label)} · 复盘结论</div>
+      <div class="card-s">共平仓 ${st.closedCount} 笔 · 本期新开 ${st.openedCount} 笔 · 当前持仓 ${st.holdings} 笔 · 数据来自各战法模拟账户真实成交</div></div>
+      <span class="chip ${r.score >= 85 ? 'ok' : r.score >= 55 ? 'warn' : 'err'}">${esc(r.grade)} ${r.score} 分</span></div>
+    <div class="live-score">
+      <div class="live-score-bar"><i class="${r.score >= 85 ? 'ok' : r.score >= 55 ? 'mid' : 'low'}" style="width:${r.score}%"></i></div>
+      <div class="live-score-note">纪律评分 ${r.score}/100 · 由止损执行、盈亏比、持有结构、破位滑点、交易频率等规则加权得出</div>
+    </div>
+    <div class="live-stats">
+      ${stat('平仓笔数', st.closedCount)}
+      ${stat('胜率', st.winRate == null ? '--' : `${n2(st.winRate)}%`, st.winRate >= 50 ? 'up' : 'down')}
+      ${stat('盈亏比（按金额）', st.profitFactor == null ? '∞' : n2(st.profitFactor), st.profitFactor >= 1.3 ? 'up' : 'down')}
+      ${stat('每笔期望', `${st.expectancy >= 0 ? '+' : ''}¥${n2(st.expectancy)}`, cls(st.expectancy))}
+      ${stat('已实现盈亏', `${st.realized >= 0 ? '+' : ''}¥${n2(st.realized)}`, cls(st.realized))}
+      ${stat('平均盈利', pctTxt(st.avgWinPct), cls(st.avgWinPct))}
+      ${stat('平均亏损', pctTxt(st.avgLossPct), cls(st.avgLossPct))}
+      ${stat('最大盈利', pctTxt(st.maxWin), 'up')}
+      ${stat('最大亏损', pctTxt(st.maxLoss), 'down')}
+      ${stat('平均持有（盈/亏）', `${n2(st.avgHoldWin)} / ${n2(st.avgHoldLoss)} 天`)}
+      ${stat('破位单滑点', st.avgBreakSlip == null ? '--' : `${pctTxt(st.avgBreakSlip)}（${st.breakCount} 笔）`, st.avgBreakSlip != null && st.avgBreakSlip < -3 ? 'down' : '')}
+      ${stat('日均平仓', `${n2(st.perDayAvg)} 笔 · ${st.tradeDays} 个工作日`)}
+      ${stat('持仓浮盈', `${st.unrealized >= 0 ? '+' : ''}¥${n2(st.unrealized)}`, cls(st.unrealized))}
+      ${stat('仓位约束跳过', `${st.skipped} 次`)}
+    </div>
+  </div>
+  <div class="card mt">
+    <div class="card-h">
+      <div><div class="card-t">AI 深度复盘</div>
+        <div class="card-s">大模型只解读本期成交与规则表现，不预测行情、不推荐个股</div></div>
+      <button class="btn sm primary" data-trev-ai="1" ${S.trevAiLoading ? 'disabled' : ''}>${S.trevAiLoading ? '生成中…' : '生成 AI 复盘'}</button>
+    </div>
+    ${S.trevAi
+      ? `<div class="live-ai">${mdLite(S.trevAi.text)}</div>
+         <div class="live-ai-foot">${esc(S.trevAi.model)} · ${esc(S.trevAi.range ? S.trevAi.range.label : '')} · 生成于 ${esc((S.trevAi.generatedAt || '').slice(11, 16))}</div>`
+      : `<div class="empty">${S.trevAiLoading ? '模型正在阅读本期成交明细，约需 10-30 秒…' : '点击右上角按钮，让模型结合本期统计与逐笔成交给出复盘解读'}</div>`}
+  </div>
+  <div class="grid g2 mt">
+    <div class="card">
+      <div class="card-h"><div><div class="card-t">做对了什么</div><div class="card-s">可复制的动作，继续保持</div></div>
+        <span class="chip ok">${r.right.length} 条</span></div>
+      ${list(r.right, 'good', '本期没有识别到明确的正向动作')}
+    </div>
+    <div class="card">
+      <div class="card-h"><div><div class="card-t">做错了什么</div><div class="card-s">按严重程度排序，逐条对照</div></div>
+        <span class="chip ${r.wrong.length ? 'err' : 'ok'}">${r.wrong.length} 条</span></div>
+      ${list(r.wrong, 'bad', '本期未发现明显问题')}
+    </div>
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">怎么改进</div><div class="card-s">针对上面的问题给出的具体动作</div></div></div>
+    ${list(r.advice, 'fix', '保持当前节奏即可')}
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">分战法表现</div><div class="card-s">本期区间内各战法平仓的盈亏结构</div></div></div>
+    ${(r.byStrategy && r.byStrategy.length) ? `<table class="src-table"><thead><tr><th>战法</th><th>平仓</th><th>胜率</th><th>合计盈亏</th><th>笔均</th><th>最大单笔亏损</th></tr></thead><tbody>
+      ${r.byStrategy.map((g) => `<tr><td><b>${esc(g.name)}</b></td><td class="num">${g.closed}</td>
+        <td class="num ${g.winRate >= 50 ? 'up' : 'down'}">${n2(g.winRate)}%</td>
+        <td class="num ${cls(g.pnl)}">${g.pnl >= 0 ? '+' : ''}¥${n2(g.pnl)}</td>
+        <td class="num ${cls(g.avgPct)}">${pctTxt(g.avgPct)}</td>
+        <td class="num down">${pctTxt(g.maxLoss)}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="empty">本期没有平仓记录</div>'}
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">退出原因分布</div><div class="card-s">卖出条件实际触发的次数</div></div>
+      <div>${Object.keys(exitText).filter((k) => r.exitDist && r.exitDist[k]).map((k) => `<span class="tag ${EXIT_TAG[k] || ''}" style="margin-right:6px">${esc(exitText[k])} ${r.exitDist[k]}</span>`).join('') || '<span class="tag">--</span>'}</div></div>
+  </div>
+  <div class="card mt">
+    <div class="card-h"><div><div class="card-t">本期平仓明细</div><div class="card-s">复盘数据来源，逐笔可核对（点击行查看 K 线买卖点）</div></div></div>
+    ${r.closed.length ? `<div class="live-table-wrap"><table class="st-table live-table">
+      <thead><tr><th>标的</th><th>战法</th><th>买入日</th><th>买入价</th><th>卖出日</th><th>卖出价</th><th>股数</th><th>盈亏</th><th>收益率</th><th>持有</th><th>退出原因</th></tr></thead>
+      <tbody>${r.closed.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(x.bigDate || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1">
+        <td class="live-td-name"><div class="live-nm">${esc(x.name || x.code)}</div><div class="live-cd">${esc(String(x.code).toUpperCase())}</div></td>
+        <td>${esc(x.strategyName || '--')}</td>
+        <td class="num">${esc(x.buyDate || '--')}</td><td class="num">${n2(x.buyPrice)}</td>
+        <td class="num">${esc(x.sellDate || '--')}</td><td class="num">${n2(x.sellPrice)}</td>
+        <td class="num">${x.shares}</td>
+        <td class="num ${cls(x.pnl)}">${x.pnl >= 0 ? '+' : ''}¥${n2(x.pnl)}</td>
+        <td class="num ${cls(x.pnlPct)}">${pctTxt(x.pnlPct)}</td>
+        <td class="num">${x.holdDays}d</td>
+        <td><span class="tag ${EXIT_TAG[x.exit] || ''}">${esc(exitText[x.exit] || x.exit || '--')}</span></td></tr>`).join('')}</tbody>
+    </table></div>` : '<div class="empty">本期没有平仓记录</div>'}
+  </div>`;
+}
+
 function tradesView() {
   const t = S.trades;
   if (!t || !t.stats) {
@@ -1432,6 +1540,11 @@ function tradesView() {
     ? t.strategies
     : [...new Map(allTrades.map((x) => [x.strategyId || 'sanyin', x.strategyName || '三阴不破阳'])).entries()]
       .map(([id, name]) => ({ id, name }));
+  const tabBar = `<div class="live-tabs" style="margin:12px 0 0">
+    <button class="f-chip ${(S.tradeTab || 'detail') === 'detail' ? 'on' : ''}" data-trade-tab="detail">交易明细</button>
+    <button class="f-chip ${S.tradeTab === 'review' ? 'on' : ''}" data-trade-tab="review">周期复盘</button>
+  </div>`;
+  if (S.tradeTab === 'review') return `${banner()}${tabBar}${tradeReviewView(stratList, stratId)}`;
   const pickStrat = (arr) => arr.filter((x) => stratId === 'all' || (x.strategyId || 'sanyin') === stratId);
   const days = TRADE_RANGE_DAYS[range];
   const cutoff = days ? Date.now() - days * 86400000 : null;
@@ -1528,6 +1641,7 @@ function tradesView() {
   void pf;
   return `
   ${banner()}
+  ${tabBar}
   ${orderPadView()}
   <div class="card">
     <div class="card-h"><div><div class="card-t">模拟账户 · 复利（${esc(stratLabel)}）</div><div class="card-s">${t.account ? `每战法独立 ${cny(t.account.initial)} 起始 · 最多同时持 ${t.account.maxPos} 只 · 单只 ≤ 当日权益 ${t.account.posPct}%` : `每笔固定 ${cny(cap)} 元`}${t.generatedAt ? ` · ${esc(String(t.generatedAt).slice(0, 16).replace('T', ' '))} 生成` : ''}${foldNote('accScope', '账户口径说明', `${t.account ? `${range === 'all' ? '全历史数据' : `${accList.length ? esc(accList[0].startDate) : '--'} 起（${esc(rangeLabel)}）`} · 复利滚动 · ` : ''}买入按出手日收盘价、卖出按盘中动态触发价成交；当前权益含持仓市值。`)}</div></div>
@@ -3982,6 +4096,43 @@ async function liveReq(path, options) {
   return json;
 }
 
+// —— 模拟交易周期复盘：拉取规则引擎报告 / 大模型解读 ——
+async function loadTradeReview(silent) {
+  if (!silent) { S.trev = null; S.trevAi = null; }
+  S.trevLoading = true;
+  render();
+  try {
+    const q = new URLSearchParams({ period: S.trevPeriod || 'week', strategy: S.tradeStrategy || 'all' });
+    if (S.trevDate) q.set('date', S.trevDate);
+    S.trev = await liveReq(`/api/trades/review?${q}`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    S.trevLoading = false;
+    render();
+  }
+}
+
+async function loadTradeAiReview() {
+  S.trevAiLoading = true;
+  S.trevAi = null;
+  render();
+  try {
+    const body = { period: S.trevPeriod || 'week', strategyId: S.tradeStrategy || 'all' };
+    if (S.trevDate) body.date = S.trevDate;
+    S.trevAi = await liveReq('/api/trades/review/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    S.trevAiLoading = false;
+    render();
+  }
+}
+
 async function liveReload() {
   try {
     S.live = await liveReq('/api/live');
@@ -4064,6 +4215,18 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('change', async (e) => {
+  const trevDate = e.target.closest('[data-trev-date]');
+  if (trevDate) {
+    S.trevDate = trevDate.value || null;
+    await loadTradeReview();
+    return;
+  }
+  const trevStrat = e.target.closest('[data-trev-strategy]');
+  if (trevStrat) {
+    S.tradeStrategy = trevStrat.value || 'all';
+    await loadTradeReview();
+    return;
+  }
   const init = e.target.closest('[data-live-init]');
   if (init) {
     try {
@@ -4090,6 +4253,28 @@ document.addEventListener('change', async (e) => {
 });
 
 document.addEventListener('click', async (e) => {
+  const tradeTab = e.target.closest('[data-trade-tab]');
+  if (tradeTab) {
+    S.tradeTab = tradeTab.dataset.tradeTab;
+    render();
+    if (S.tradeTab === 'review' && !S.trev) await loadTradeReview(true);
+    return;
+  }
+  const trevPer = e.target.closest('[data-trev-period]');
+  if (trevPer) {
+    if (trevPer.dataset.trevPeriod !== S.trevPeriod) S.trevAi = null;
+    S.trevPeriod = trevPer.dataset.trevPeriod;
+    await loadTradeReview();
+    return;
+  }
+  if (e.target.closest('[data-trev-reload]')) {
+    await loadTradeReview();
+    return;
+  }
+  if (e.target.closest('[data-trev-ai]')) {
+    if (!S.trevAiLoading) await loadTradeAiReview();
+    return;
+  }
   const tab = e.target.closest('[data-live-tab]');
   if (tab) {
     S.liveTab = tab.dataset.liveTab;

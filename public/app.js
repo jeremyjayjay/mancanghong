@@ -20,6 +20,7 @@ const S = {
   view: 'overview', tier: 'ALL', dir: 'ALL', region: 'ALL', q: '', poolFocus: null, onlyHot: false, trades: null,
   poolTab: 'action', poolPage: 1, poolPageSize: 12, miniCache: new Map(), rulesOpen: new Set(),
   tradeRange: 'all', tradeStrategy: 'all', tradeSort: {},
+  tradeTab: 'detail', trevPeriod: 'week', trevDate: null, trev: null, trevLoading: false, trevAi: null, trevAiLoading: false,
   live: null, liveTab: 'positions', reviewPeriod: 'week', review: null, reviewLoading: false,
   aiReview: null, aiLoading: false,
   lastUpdated: null, signalsUpdatedAt: null, loading: false
