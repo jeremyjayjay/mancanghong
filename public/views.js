@@ -639,7 +639,7 @@ function zoneDayBanner() {
     }).join(' ')
     : '<span style="color:#93a4bb">今日暂未出现击球区达标信号</span>';
   return `<div class="banner">🎯 击球区今日达标（${esc(d.date)}）：击球区 = 大阳线最低价 ×1.02，价格回落触及即达标，先触及先买，每日最多 ${d.perDay} 笔。今日达标 <b>${d.total}</b> 个 · 已买入 <b>${d.boughtCount != null ? d.boughtCount : '--'}</b> · 未成交 <b>${d.unfilledCount != null ? d.unfilledCount : '--'}</b>
-    ${d.greenDay ? '<span class="tag am">大盘开盘绿盘（沪深300 开盘跌 ≥0.1%）→ 今日不开仓</span>' : ''}
+    ${d.greenDay ? '<span class="tag am">大盘开盘绿盘（沪深300 开盘跌 ≥0.2%）→ 今日不开仓</span>' : ''}
     <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${list}</div></div>`;
 }
 
@@ -1550,19 +1550,19 @@ function tradesView() {
       <div class="row"><span class="tag gn">① 破首板</span><div style="flex:1">收盘跌破首板最低价（买入结构的底线）→ 结构作废，<b>按收盘价无条件止损</b>，不补仓、不摊薄</div></div>
       <div class="row"><span class="tag am">② 移动止盈</span><div style="flex:1"><b>越涨越紧</b>：理论浮盈（买入后收盘价高于成本的已收盘 K 线最高点）达到 ${R.trailMinPct != null ? R.trailMinPct : 4}% 后启用，止盈线 = 买入价 ×(1 + 峰值浮盈% × 档位)：浮盈 <10% 回吐 15%、10~30% 回吐 8%、>30% 回吐 2%（随峰值只升不降）；盘中跌破止盈线且收盘未收复 → 卖出锁利，跳空低开全日在下方按开盘价成交</div></div>
       <div class="row"><span class="tag cy">③ 不设均线/时间止盈</span><div style="flex:1">妖股主升浪靠移动止盈跟到趋势结束——不设 10 日线止盈、不设时间止损（回测：均线止盈会同步砍掉见顶股与卖飞股，收益不增、回撤不降），未产生浮盈时按破首板持有</div></div>
-      <div class="row"><span class="tag">口径</span><div style="flex:1">独立账户：10 万起始、最多同时持 3 只、单只 ≤ 当日权益 1/3（3 只满仓），卖出资金回流后按新权益复利滚动；买入＝启动涨停当日收盘价（尾盘 14:45 决策）；收益已计入佣金万 2.5 与印花税千 1</div></div>
+      <div class="row"><span class="tag">口径</span><div style="flex:1">独立账户：10 万起始、最多同时持 3 只、单只 ≤ 当日权益 1/3（3 只满仓），卖出资金回流后按新权益复利滚动；买入＝启动涨停当日收盘价（尾盘 14:45 决策）；收益已计入佣金万 0.8（买卖双边，无最低 5 元）与印花税千 1（卖出）</div></div>
       ` : stratId === 'limitdown' ? `
       <div class="row"><span class="tag gn">① 次日高开</span><div style="flex:1">次日开盘价高于成本 → <b>开盘价立即卖出</b>，落袋为安，不恋战</div></div>
       <div class="row"><span class="tag am">② 低开翻红</span><div style="flex:1">次日低开，但 10:00 前冲高翻红（盘中最高价回到成本上方）→ <b>10:00 前卖出</b>（回测按成本价成交，偏保守）</div></div>
       <div class="row"><span class="tag vi">③ 低开低走</span><div style="flex:1">次日低开且 10:00 前未翻红（最高价未回到成本上方）→ <b>10:00 前无条件清仓</b>，按开盘价成交</div></div>
-      <div class="row"><span class="tag">口径</span><div style="flex:1">短线套利，买入后最多持有 1 个交易日（次日必卖），不参与移动止盈 / 10 日线 / 时间止损体系；日 K 无法还原分时，用开盘价与盘中最高价近似 10:00 前的走势；次日封死跌停卖不出去 → 顺延至下一交易日能卖出时按开盘价成交；未计佣金与印花税</div></div>
+      <div class="row"><span class="tag">口径</span><div style="flex:1">短线套利，买入后最多持有 1 个交易日（次日必卖），不参与移动止盈 / 10 日线 / 时间止损体系；日 K 无法还原分时，用开盘价与盘中最高价近似 10:00 前的走势；次日封死跌停卖不出去 → 顺延至下一交易日能卖出时按开盘价成交；收益已计入佣金万 0.8（买卖双边，无最低 5 元）与印花税千 1（卖出）</div></div>
       ` : `
       <div class="row"><span class="tag gn">① 破位</span><div style="flex:1">盘中最低价跌破出手阳线最低价 → 收盘确认：收盘站回最低价上方（含低开后拉回）继续持有；收盘仍未收回才按破位止损卖出</div></div>
       <div class="row"><span class="tag gn">② 小亏</span><div style="flex:1">${stratId === 'sanyin' ? '<b>三阴不破阳已去除本项</b>：不设小亏止损，未盈利时只按 ① 破位（出手阳线最低价）持有，直到破位或时间止损' : `盘中触及成本 ${R.stopPct != null ? R.stopPct : -5}% → 盘中触发立即止损（舍不得亏小钱就会亏大钱）；三阴不破阳战法不设本项`}</div></div>
       <div class="row"><span class="tag am">③ 移动止盈</span><div style="flex:1"><b>只有持仓已产生浮盈才谈止盈</b>：理论最高浮盈 = 买入后<b>收盘价高于成本</b>的已收盘 K 线的最高点（盘中冲高但收跌不算盈利；当日最高价需收盘确认，不含当日）→ 浮盈达到 ${R.trailMinPct != null ? R.trailMinPct : 6}% 后才启用，止盈线 = 成本 + 理论浮盈 × ${R.trailPct != null ? Math.round(R.trailPct * 100) : 70}%（随峰值抬高、只升不降）；浮盈未达门槛时不设止盈线，避免小赚被洗出（未盈利时按破位止损；非三阴战法另有小亏 -5%）；冲高回落或跳空低开低走跌破止盈线才卖出，低开高走不触发</div></div>
       <div class="row"><span class="tag cy">④ 10日线</span><div style="flex:1">浮盈期间（最高理论值已刷新），<b>连续 2 日收盘跌破 10 日线</b>（过滤单日假摔）→ 收盘价提前止盈离场，不用等 70% 回撤；买入后从未站上 10 日线（无下穿动作）不触发</div></div>
       <div class="row"><span class="tag vi">⑤ 时间</span><div style="flex:1">持有 ${R.maxHoldDays != null ? R.maxHoldDays : 10} 个交易日收盘仍未盈利 → 收盘价离场换仓</div></div>
-      <div class="row"><span class="tag">口径</span><div style="flex:1">${stratId === 'sanyin' ? '三阴买入成交方式：开盘价已在击球区下方（≤ 击球区价）→ 开盘即成交，按开盘价；开盘价高于击球区 → 挂条件单，盘中回落触及击球区按击球区价成交（每笔记录与明细均标注「开盘价成交 / 条件单·回落触发」）；' : stratId === 'all' ? '三阴不破阳：开盘价已在击球区下方 → 开盘即成交，否则挂条件单、盘中回落触及击球区按击球区价成交（明细均标注「开盘价成交 / 条件单·回落触发」）；其他战法按出手日收盘价（龙头弱转强 A 轨按开盘价）；' : '买入按出手日收盘价（龙头弱转强 A 轨按开盘价）；'}卖出按盘中条件单动态价格成交（盘中曾高于触发价 → 按触发价成交；跳空低开全日在触发价下方 → 按开盘价）；10日线止盈与时间止损按收盘价；收盘封死跌停（跌幅 ≥9.8% 且收在最低价）当日卖不出去 → 保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、盘中打开按跌停价成交、全天封死继续顺延；同一日按触发价从高到低（先跌破者先成交）判定；未计佣金与印花税</div></div>
+      <div class="row"><span class="tag">口径</span><div style="flex:1">${stratId === 'sanyin' ? '三阴买入成交方式：开盘价已在击球区下方（≤ 击球区价）→ 开盘即成交，按开盘价；开盘价高于击球区 → 挂条件单，盘中回落触及击球区按击球区价成交（每笔记录与明细均标注「开盘价成交 / 条件单·回落触发」）；' : stratId === 'all' ? '三阴不破阳：开盘价已在击球区下方 → 开盘即成交，否则挂条件单、盘中回落触及击球区按击球区价成交（明细均标注「开盘价成交 / 条件单·回落触发」）；其他战法按出手日收盘价（龙头弱转强 A 轨按开盘价）；' : '买入按出手日收盘价（龙头弱转强 A 轨按开盘价）；'}卖出按盘中条件单动态价格成交（盘中曾高于触发价 → 按触发价成交；跳空低开全日在触发价下方 → 按开盘价）；10日线止盈与时间止损按收盘价；收盘封死跌停（跌幅 ≥9.8% 且收在最低价）当日卖不出去 → 保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、盘中打开按跌停价成交、全天封死继续顺延；同一日按触发价从高到低（先跌破者先成交）判定；收益已计入佣金万 0.8（买卖双边，无最低 5 元）与印花税千 1（卖出）</div></div>
       `}
     </div>
   </details></div>

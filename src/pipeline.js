@@ -619,7 +619,7 @@ const SANYIN_SCHED_MS = 20 * 1000; // 调度器检查周期：每 20 秒检查�
 const SANYIN_MARKET_MS = 30 * 60 * 1000;
 const SANYIN_DAY_LIMIT = 5;      // 每日最多出手笔数（先触及先买，不按收盘实体排序）
 const SANYIN_CONFIRM_MINS = 14 * 60 + 45; // 尾盘决策时点 14:45（留 15 分钟挂单准备）
-const GREEN_OPEN_DROP_PCT = 0.1; // 沪深300 开盘跌幅 ≥ 0.1% 才视为绿盘、当日不开仓
+const GREEN_OPEN_DROP_PCT = 0.2; // 沪深300 开盘跌幅 ≥ 0.2% 才视为绿盘、当日不开仓
 const isGreenOpen = (open, prevClose) => open > 0 && prevClose > 0 && ((open - prevClose) / prevClose) * 100 <= -GREEN_OPEN_DROP_PCT;
 
 const sanyin = {
@@ -632,7 +632,7 @@ const sanyin = {
   pool: new Map(),      // code -> 信号对象
   quotes: new Map(),    // code -> 腾讯行情（价格/涨幅权威来源，避免K线口径偏差）
   hotDates: new Set(),  // 情绪高潮期（不买）日期集合
-  greenDates: new Set(),// 大盘开盘绿盘（不买）日期集合：沪深300 开盘跌幅 ≥ 0.1%
+  greenDates: new Set(),// 大盘开盘绿盘（不买）日期集合：沪深300 开盘跌幅 ≥ 0.2%
   hs300Chg: new Map(),  // 沪深300 每日涨跌幅（date → %），用于「前日跌停」准入校验
   greenAt: 0,           // greenDates / hs300Chg 最近刷新时间
   greenToday: '',       // 今日绿盘判定已用实时行情确认的日期（避免开盘后仍按缺失今日K线的旧集合判定）
@@ -727,7 +727,7 @@ function computeHotDates(klines) {
   return { dates: out, threshold, count: cnt, tradeDates: dates };
 }
 
-// 大盘开盘绿盘（沪深300 开盘跌幅 ≥ 0.1%）→ 当日不开仓
+// 大盘开盘绿盘（沪深300 开盘跌幅 ≥ 0.2%）→ 当日不开仓
 // 同时计算沪深300 每日涨跌幅（前日跌停票准入校验用：前一日大盘跌幅须 ≤ -1%）
 // 9:30 集合竞价结束即可判定，属事前信号，无未来函数
 async function computeGreenDates() {

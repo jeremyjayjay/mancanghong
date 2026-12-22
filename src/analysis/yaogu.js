@@ -14,6 +14,8 @@
 //      盘中跌破止盈线且收盘仍未收复 → 按触发价成交（跳空低开全日在下方 → 按开盘价）
 // 账户：独立模拟账户，最多同时持 3 只、单只 ≤ 当日权益 1/3（见 pipeline 的 accountDefs）
 
+const { BUY_COST_MULT, SELL_NET_MULT } = require('./trade');
+
 const pctChg = (a, b) => (b ? ((a - b) / b) * 100 : 0);
 
 // 前 n 根均量（end 不含）
@@ -185,9 +187,9 @@ function simulateYaogu(rows, params, meta, R = {}) {
       tr.sellDate = rows[exitIdx].date;
       tr.sellPrice = +(tr.exitPrice != null ? tr.exitPrice : rows[exitIdx].close).toFixed(2);
       tr.holdDays = exitIdx - i;
-      // 计入交易成本：买入佣金万2.5；卖出佣金万2.5 + 印花税千1
-      tr.pnl = +((tr.sellPrice * 0.99875 - tr.buyPrice * 1.00025) * tr.shares).toFixed(2);
-      tr.pnlPct = +(((tr.sellPrice * 0.99875) / (tr.buyPrice * 1.00025) - 1) * 100).toFixed(2);
+      // 计入交易成本：买入佣金万0.8；卖出佣金万0.8 + 印花税千1（无最低5元）
+      tr.pnl = +((tr.sellPrice * SELL_NET_MULT - tr.buyPrice * BUY_COST_MULT) * tr.shares).toFixed(2);
+      tr.pnlPct = +(((tr.sellPrice * SELL_NET_MULT) / (tr.buyPrice * BUY_COST_MULT) - 1) * 100).toFixed(2);
       tr.exit = exitReason;
       tr.sellReason = exitReason === 'boardBreak'
         ? `收盘 ${tr.sellPrice} 跌破首板最低价 ${sig.bigLow} → 买入结构作废，按收盘价止损离场（亏损 ${tr.pnlPct}%）`
