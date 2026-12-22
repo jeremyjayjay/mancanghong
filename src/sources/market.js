@@ -172,4 +172,26 @@ async function fetchTodayMinute(code) {
   return out;
 }
 
-module.exports = { fetchQuotes, fetchKline, fetchKlineWithFallback, fetchKlineCached, fetchKlineSina, aggregateKline, fetchMinuteKline, fetchTodayMinute };
+// 东财分钟线兜底（新浪分钟线在云端常被限流返回 HTTP 501）：按单日取指定粒度，结构同 fetchMinuteKline
+async function fetchMinuteKlineEastmoney(code, scale, date) {
+  const secid = `${code.startsWith('sh') ? 1 : 0}.${code.slice(2)}`;
+  const day = String(date).replace(/-/g, '');
+  const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&klt=${scale}&fqt=1&beg=${day}&end=${day}&lmt=1000&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`;
+  const text = await fetchText(url, { referer: 'https://quote.eastmoney.com/' });
+  const json = JSON.parse(text);
+  const rows = (json && json.data && json.data.klines) || [];
+  if (!rows.length) throw new Error('东财分钟线为空');
+  return rows.map((line) => {
+    const f = String(line).split(',');
+    return {
+      time: f[0],
+      open: num(f[1]),
+      close: num(f[2]),
+      high: num(f[3]),
+      low: num(f[4]),
+      volume: num(f[5]) // 手
+    };
+  });
+}
+
+module.exports = { fetchQuotes, fetchKline, fetchKlineWithFallback, fetchKlineCached, fetchKlineSina, aggregateKline, fetchMinuteKline, fetchMinuteKlineEastmoney, fetchTodayMinute };

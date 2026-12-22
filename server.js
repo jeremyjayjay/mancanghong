@@ -17,10 +17,10 @@ try {
   console.warn('[env] .env 读取失败：', err.message);
 }
 const { start, manualRefresh, STRATEGY_DEFS } = require('./src/pipeline');
-const { stockDetail } = require('./src/sources/detail');
+const { stockDetail, fetchMinuteEastmoney } = require('./src/sources/detail');
 const { getPulse } = require('./src/sources/pulse');
 const { miniKlines } = require('./src/sources/board');
-const { fetchKlineSina, fetchMinuteKline, fetchTodayMinute } = require('./src/sources/market');
+const { fetchKlineSina, fetchMinuteKline, fetchMinuteKlineEastmoney, fetchTodayMinute } = require('./src/sources/market');
 const { state } = require('./src/store');
 const live = require('./src/live');
 
@@ -141,8 +141,13 @@ async function dayMinutes(code, date) {
   const prevClose = before.length ? before[before.length - 1].close : null;
   const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
   if (date === today) {
-    const pts = await fetchTodayMinute(code);
+    const pts = await fetchTodayMinute(code).catch(() => []);
     if (pts.length) return { code, date, gran: '1分钟', prevClose, points: pts, note: null };
+    // 腾讯分时被限流/失败时走东财兜底（与 /api/stock 同一数据源，云端可用）
+    const em = await fetchMinuteEastmoney(code).catch(() => null);
+    if (em && em.points && em.points.length) {
+      return { code, date, gran: '1分钟', prevClose: prevClose != null ? prevClose : em.prevClose, points: em.points, note: null };
+    }
   }
   // 本机自建 1 分钟库优先（历史任意交易日都是真 1 分钟），失败再走外部免费源
   const own = await agentMinutes(code, date);
@@ -150,7 +155,9 @@ async function dayMinutes(code, date) {
   const gapDays = Math.round((Date.now() - Date.parse(`${date}T15:00:00+08:00`)) / 86400000);
   const scales = gapDays <= 30 ? [5, 15, 30, 60] : gapDays <= 100 ? [15, 30, 60] : gapDays <= 200 ? [30, 60] : [60];
   for (const sc of scales) {
-    const rows = (await fetchMinuteKline(code, sc)).filter((r) => r.time.startsWith(date));
+    // 新浪分钟线在云端常被限流（HTTP 501）：失败或空数据时降级到东财分钟线，再继续降档
+    let rows = (await fetchMinuteKline(code, sc).catch(() => [])).filter((r) => r.time.startsWith(date));
+    if (!rows.length) rows = (await fetchMinuteKlineEastmoney(code, sc, date).catch(() => [])).filter((r) => r.time.startsWith(date));
     if (!rows.length) continue;
     let cum = 0;
     const points = rows.map((r) => {
@@ -159,7 +166,12 @@ async function dayMinutes(code, date) {
     });
     return { code, date, gran: `${sc}分钟`, prevClose, points, note: sc === 60 ? '该日超出逐分钟范围，按 60 分钟粒度展示' : null };
   }
-  return { code, date, gran: null, prevClose, points: [], note: '该日非交易日，或已超出免费分钟数据范围（约 1 年）' };
+  return {
+    code, date, gran: null, prevClose, points: [],
+    note: date === today
+      ? '分钟数据源暂时不可用（腾讯/东财限流），请稍后刷新重试'
+      : '该日非交易日，或已超出免费分钟数据范围（约 1 年）'
+  };
 }
 
 async function handleApi(req, res, url) {
