@@ -30,7 +30,7 @@
 //   时间止损为收盘判定，按当日收盘价成交
 // 买入：出手信号日收盘价买入，每笔固定 capital 元（100 股整数倍）；未计佣金与印花税。
 
-const { isBigBar } = require('./sanyin');
+const { isBigBar, prevLimitDownBlocked } = require('./sanyin');
 
 const TRADE_RULES = {
   capital: 10000,     // 每笔固定仓位（元）
@@ -280,6 +280,7 @@ function simulateTrades(rows, p, R, meta) {
     if (t < 0) { k = nextK > 0 ? nextK : (skip > 0 ? skip + 1 : k + 1); continue; }
     const a = rows[t];
     if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 情绪高潮期不买（避免高位接刀）
+    if (prevLimitDownBlocked(rows, t, p)) { k = t + 1; continue; } // 前日跌停且前日大盘未同步大跌：不出手
     const b1445 = p.body1445 && p.body1445.get ? p.body1445.get(`${meta.code}|${a.date}`) : undefined;
     const g = signalGrade(rows, t, b1445);
     const basePrice = +Math.min(a.open, zonePx).toFixed(2);

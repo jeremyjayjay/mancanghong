@@ -24,6 +24,22 @@ function isBigBar(bar, prev, p) {
   return limitUp && bodyPct >= (p.bigPct || 5) && gapPct <= (p.maxGap != null ? p.maxGap : 2) && bar.close > bar.open;
 }
 
+// 前日跌停过滤（A 方案）：出手日前一交易日收盘跌停（≤ -9.5%）的标的，
+// 仅当同一天沪深300 跌幅 ≤ prevLimitDownMinHs（默认 -1%，大盘同步恐慌下跌）才允许出手。
+// 依据 4 年回测（201 笔前日跌停）：大盘同步大跌时的跌停多在次日修复（胜率 66.3%、笔均 +4.41%）；
+// 大盘平/微跌时的个股独立跌停多为自身利空/补跌（笔均 -0.25%，大亏集中）。指数数据缺失时不拦截。
+function prevLimitDownBlocked(rows, t, p) {
+  if (!p || !p.hs300Chg || !p.hs300Chg.get || t < 2) return false;
+  const prev = rows[t - 1];
+  const prev2 = rows[t - 2];
+  if (!(prev && prev2 && prev.close > 0 && prev2.close > 0)) return false;
+  if (pctChg(prev.close, prev2.close) > -9.5) return false; // 前一日非跌停：规则不触发
+  const hs = p.hs300Chg.get(prev.date);
+  if (hs == null) return false; // 沪深300 数据缺失：放行（保持既有行为）
+  const minHs = p.prevLimitDownMinHs != null ? p.prevLimitDownMinHs : -1;
+  return hs > minHs;
+}
+
 // 最近的涨停大阳线索引（startIdx 起，从新到旧找第一根；找不到返回 -1）
 function findBigBarFrom(rows, startIdx, p, lookback) {
   const i = rows.length - 1;
@@ -146,6 +162,7 @@ function sanpo(rows, p) {
   const t = loc.actionIdx;
   if (t >= 0) {
     if (t < i) return null; // 击球区已在更早的一天触及（那笔买入已发生）→ 移出池
+    if (prevLimitDownBlocked(rows, t, p)) return null; // 前日跌停且前日大盘未同步大跌：跳过不出手
     const a = rows[t];
     const zoneTouch = `盘中最低 ${a.low.toFixed(2)} 回落进入击球区 ${zonePx}（大阳线最低价 ${big.low.toFixed(2)} +${zonePct}%）`;
     const bodyPct = a.open > 0 ? ((a.close - a.open) / a.open) * 100 : 0;
@@ -229,6 +246,7 @@ function backtestWinrate(rows, p) {
     const buyPrice = Math.min(a.open, zonePx);
     if (buyPrice > maxPrice) { k = t + 1; continue; }   // 买入价高于价格上限：不计入出手统计
     if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 情绪高潮期不买
+    if (prevLimitDownBlocked(rows, t, p)) { k = t + 1; continue; } // 前日跌停且前日大盘未同步大跌：不出手
     res.events++;
     let result = 'pending';
     for (let u = t + 1; u < n; u++) {
@@ -244,4 +262,4 @@ function backtestWinrate(rows, p) {
   return res;
 }
 
-module.exports = { sanpo, findBigBar, recentBigBar, backtestWinrate, isBigBar };
+module.exports = { sanpo, findBigBar, recentBigBar, backtestWinrate, isBigBar, prevLimitDownBlocked };

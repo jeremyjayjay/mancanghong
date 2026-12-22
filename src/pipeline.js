@@ -631,7 +631,8 @@ const sanyin = {
   quotes: new Map(),    // code -> 腾讯行情（价格/涨幅权威来源，避免K线口径偏差）
   hotDates: new Set(),  // 情绪高潮期（不买）日期集合
   greenDates: new Set(),// 大盘开盘绿盘（不买）日期集合：沪深300 开盘 ≤ 前收
-  greenAt: 0,           // greenDates 最近刷新时间
+  hs300Chg: new Map(),  // 沪深300 每日涨跌幅（date → %），用于「前日跌停」准入校验
+  greenAt: 0,           // greenDates / hs300Chg 最近刷新时间
   greenToday: '',       // 今日绿盘判定已用实时行情确认的日期（避免开盘后仍按缺失今日K线的旧集合判定）
   actionAt: new Map(),  // `${code}|${actionDate}` -> 首次进入出手池的触发时刻（提醒时间用，避免盘后重启/轮询时间漂移）
   hotToday: false,      // 今日是否高潮期
@@ -690,7 +691,7 @@ function supplementDragonDoublers(poolObj, klines, nameOf) {
 const sanyinParams = () => {
   const def = (state.strategies || []).find((s) => s.id === 'sanyin');
   const p = (def && def.params) || { bigPct: 5, windowDays: 5, shadeDays: 2, maxGap: 2 };
-  return { ...p, zonePct: p.zonePct != null ? p.zonePct : 2, noBuyDates: new Set([...sanyin.hotDates, ...sanyin.greenDates]) };
+  return { ...p, zonePct: p.zonePct != null ? p.zonePct : 2, noBuyDates: new Set([...sanyin.hotDates, ...sanyin.greenDates]), hs300Chg: sanyin.hs300Chg };
 };
 
 // 短线抓妖参数：以 STRATEGY_DEFS 默认值为底，用户在页面上调整过的参数优先
@@ -725,25 +726,31 @@ function computeHotDates(klines) {
 }
 
 // 大盘开盘绿盘（沪深300 开盘价 ≤ 前收）→ 当日不开仓
+// 同时计算沪深300 每日涨跌幅（前日跌停票准入校验用：前一日大盘跌幅须 ≤ -1%）
 // 9:30 集合竞价结束即可判定，属事前信号，无未来函数
 async function computeGreenDates() {
   const set = new Set();
+  const chg = new Map();
   try {
-    const bars = await fetchKlineWithFallback('sh000300', 300);
+    const bars = await fetchKlineWithFallback('sh000300', 320);
     for (let i = 1; i < bars.length; i++) {
-      if (bars[i - 1].close > 0 && bars[i].open <= bars[i - 1].close) set.add(bars[i].date);
+      const prevClose = bars[i - 1].close;
+      if (!(prevClose > 0)) continue;
+      if (bars[i].open <= prevClose) set.add(bars[i].date);
+      if (bars[i].close > 0) chg.set(bars[i].date, ((bars[i].close - prevClose) / prevClose) * 100);
     }
   } catch (e) { /* 历史K线失败时仍用实时行情补今日 */ }
-  // 交易时段日K可能尚未包含今日 bar：用沪深300实时行情（开盘价 vs 昨收）直接判定今日是否绿盘
+  // 交易时段日K可能尚未包含今日 bar：用沪深300实时行情（开盘价 vs 昨收）直接判定今日是否绿盘/涨跌幅
   try {
     const q = (await fetchQuotes(['sh000300'])).get('sh000300');
     if (q && q.open > 0 && q.prevClose > 0) {
       const today = bjDateStr();
       if (q.open <= q.prevClose) set.add(today);
       else set.delete(today);
+      if (q.price > 0) chg.set(today, ((q.price - q.prevClose) / q.prevClose) * 100);
     }
   } catch (e) { /* 行情失败保留K线口径 */ }
-  return set;
+  return { green: set, chg };
 }
 
 // 盘中（9:25 竞价后）用实时行情确认「今日大盘开盘绿盘」：每天成功判定一次；
@@ -764,6 +771,16 @@ async function refreshTodayGreen() {
   } catch (e) { /* 行情失败下一轮重试 */ }
 }
 
+// 刷新「大盘绿盘日集合 + 沪深300 每日涨跌幅」（前日跌停票准入校验依赖它，失败保留旧值）
+async function refreshIndexDates() {
+  try {
+    const { green, chg } = await computeGreenDates();
+    if (green.size) sanyin.greenDates = green;
+    if (chg.size) sanyin.hs300Chg = chg;
+    sanyin.greenAt = Date.now();
+  } catch (e) { /* 行情失败保留旧值 */ }
+}
+
 function refreshHotDates() {
   if (!sanyin.klines.size) return;
   const { dates, threshold, count, tradeDates } = computeHotDates(sanyin.klines);
@@ -774,10 +791,10 @@ function refreshHotDates() {
   sanyin.hotToday = dates.has(today);
   sanyin.luCount = prevDate != null ? (count.get(prevDate) || 0) : null; // 昨日涨停家数（高潮判定依据）
   sanyin.luThreshold = threshold;
-  // 大盘开盘绿盘集合（30 分钟刷新一次，异步不阻塞）
+  // 大盘开盘绿盘集合 + 沪深300 涨跌幅（30 分钟刷新一次，异步不阻塞）
   if (Date.now() - (sanyin.greenAt || 0) > 30 * 60 * 1000) {
     sanyin.greenAt = Date.now();
-    computeGreenDates().then((s) => { if (s.size) sanyin.greenDates = s; }).catch(() => {});
+    refreshIndexDates().catch(() => {});
   }
 }
 
@@ -1587,6 +1604,7 @@ async function sanyinLoad() {
     sanyin.codes = codes;
     sanyin.klines = await ensureKlines(codes.map((c) => c.code));
     if (!sanyin.klines.size) throw new Error('全市场K线加载为空');
+    await refreshIndexDates(); // 沪深300 绿盘日 + 每日涨跌幅（前日跌停票准入校验，须在扫描前就绪）
     refreshHotDates(); // 情绪高潮期（不买）日期集合，依赖全市场日K
     scanSanyinAll();
     // 用权威行情校准池内/跟踪集合的价格与涨幅（避免新浪不复权K线在除权日产生偏差）
