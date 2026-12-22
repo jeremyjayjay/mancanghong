@@ -2570,11 +2570,64 @@ function tradeMarksFor(code) {
       seenBig.add(String(x.bigDate));
       marks.push({ time: String(x.bigDate), side: 'Y', price: null, strategy, strategyId, reason: '', exit: null, buyDate: x.buyDate, filled });
     }
-    if (x.buyDate) marks.push({ time: String(x.buyDate), side: 'B', price: x.buyPrice, strategy, strategyId, reason: x.buyReason || '', exit: null, grade: x.grade, sigBody: x.sigBody, sigVolX: x.sigVolX, filled });
-    if (x.sellDate) marks.push({ time: String(x.sellDate), side: 'S', price: x.sellPrice, strategy, strategyId, reason: x.sellReason || '', exit: x.exit || null, filled });
+    if (x.buyDate) marks.push({ time: String(x.buyDate), side: 'B', price: x.buyPrice, strategy, strategyId, reason: x.buyReason || '', exit: null, grade: x.grade, sigBody: x.sigBody, sigVolX: x.sigVolX, buyMode: x.buyMode || null, actionLow: x.actionLow != null ? x.actionLow : null, defend: x.defend != null ? x.defend : null, bigDate: x.bigDate || null, filled });
+    if (x.sellDate) marks.push({ time: String(x.sellDate), side: 'S', price: x.sellPrice, strategy, strategyId, reason: x.sellReason || '', exit: x.exit || null, trailLine: x.trailLine != null ? x.trailLine : null, peakPct: x.peakPct != null ? x.peakPct : null, actionLow: x.actionLow != null ? x.actionLow : null, holdDays: x.holdDays != null ? x.holdDays : null, filled });
   }
   return marks.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
 }
+
+// —— K 线买卖标记提示：统一为「触发时间 / 成交价 / 触发条件 / 精简说明」——
+const markTriggerSeg = (reason) => {
+  const s = String(reason || '').trim();
+  if (!s) return '';
+  const tail = s.split('→').pop();
+  return tail.split('；')[0].replace(/\s+/g, ' ').trim();
+};
+const markBuyTime = (m) => {
+  const d = m.time || '';
+  if (m.buyMode === 'open') return `${d} 09:30 开盘（开盘价成交）`;
+  if (m.buyMode === 'zone') return `${d} 盘中（条件单回落触发）`;
+  if (m.buyMode === 'close') return m.strategyId === 'yaogu' ? `${d} 14:45 尾盘（封板确认后按收盘价）` : `${d} 收盘（按收盘价成交）`;
+  return d;
+};
+const markSellTime = (m) => {
+  const d = m.time || '';
+  if (m.exit === 'trailStop' || m.exit === 'stop') return `${d} 盘中（条件单触发）`;
+  if (m.exit === 'trailMa') return `${d} 收盘（连续 2 日跌破 10 日线确认）`;
+  if (m.exit === 'break' || m.exit === 'boardBreak') return `${d} 收盘（收盘确认破位）`;
+  if (m.exit === 'time') return `${d} 收盘（时间止损）`;
+  if (m.exit === 'nextOpen') return `${d} 09:30 开盘（次日高开卖出）`;
+  if (m.exit === 'nextRed' || m.exit === 'nextLow') return `${d} 盘中（次日卖出）`;
+  return d;
+};
+const markBuySummary = (m) => {
+  if (m.strategyId === 'sanyin') {
+    const zone = m.defend != null ? `击球区 ${n2(m.defend)}` : '击球区';
+    const low = m.actionLow != null ? `，大阳线最低 ${n2(m.actionLow)} 为防守` : '';
+    const how = m.buyMode === 'open' ? '开盘价已落入击球区 → 开盘即成交'
+      : m.buyMode === 'zone' ? '开盘价在击球区上方 → 盘中回落触及，条件单成交'
+      : '尾盘按收盘价成交';
+    return `${how}（${zone}${low}）`;
+  }
+  const seg = markTriggerSeg(m.reason);
+  if (seg) return seg;
+  return m.strategyId === 'yaogu' ? '首板启动涨停后回调企稳，今日再度涨停突破 → 尾盘确认封板买入' : '结构条件成立，按收盘价买入';
+};
+const markSellSummary = (m, cond) => {
+  const px = m.price != null ? n2(m.price) : '--';
+  if (m.exit === 'trailStop') {
+    const peak = m.peakPct != null ? `浮盈峰值 +${n2(m.peakPct)}%` : '浮盈回撤';
+    const line = m.trailLine != null ? `，跌破移动止盈线 ${n2(m.trailLine)} 且收盘未收复` : '，跌破移动止盈线且收盘未收复';
+    return `${peak}${line} → 按 ${px} 锁利`;
+  }
+  if (m.exit === 'trailMa') return `连续 2 日收盘跌破 10 日线 → 按 ${px} 提前止盈`;
+  if (m.exit === 'time') return `持有 ${m.holdDays != null ? m.holdDays : '满'} 日仍未盈利 → 时间止损，按 ${px} 卖出`;
+  if (m.exit === 'break') return (m.actionLow != null ? `收盘跌破防守位 ${n2(m.actionLow)} 未收回` : '收盘跌破防守位未收回') + ` → 按 ${px} 止损`;
+  if (m.exit === 'boardBreak') return (m.actionLow != null ? `收盘跌破首板最低价 ${n2(m.actionLow)}` : '收盘跌破首板最低价') + ` → 按 ${px} 止损`;
+  if (m.exit === 'stop') return `盘中触及小亏止损线 → 按 ${px} 止损`;
+  const seg = markTriggerSeg(m.reason);
+  return seg || `${cond}，按 ${px} 卖出`;
+};
 
 // 买卖点悬停：鼠标靠近 B/S 标记时显示「战法 + 触发信号理由」
 function bindTradeMarkHover(chart, series, marks, rows) {
@@ -2610,6 +2663,8 @@ function bindTradeMarkHover(chart, series, marks, rows) {
     let color = '#f43f5e';
     let head = '';
     let body = '';
+    let badge = '';
+    const kv = (k, v, clsName) => `<div class="tip-kv"><span>${esc(k)}</span><b class="${clsName || ''}">${v}</b></div>`;
     if (hit.side === 'Y') {
       // 结构起点大阳：动态计算当日涨幅 / 量能倍数 / 防守位
       const row = rowMap.get(hit.time);
@@ -2618,27 +2673,31 @@ function bindTradeMarkHover(chart, series, marks, rows) {
       const pct = prev && prev.close > 0 ? ((row.close - prev.close) / prev.close) * 100 : null;
       const avgVol = idx >= 60 ? rows.slice(idx - 60, idx).reduce((s, r) => s + (r.volume || 0), 0) / 60 : null;
       const volX = avgVol ? row.volume / avgVol : null;
-      head = `大阳 · ${hit.strategy}（本轮结构起点）`;
+      head = `大阳 · ${hit.strategy}（结构起点）`;
       color = '#f5c542';
-      const reason = `当日涨幅 ${pct != null ? '+' + pct.toFixed(2) : '--'}%（收 ${n2(row.close)}${row.close >= row.high ? '，收盘即最高，涨停大阳' : ''}）· 量能为 60 日均量 ${volX != null ? volX.toFixed(1) : '--'} 倍${volX != null && volX < 2 ? '（地量板，筹码锁定度高）' : ''} · 大阳线最低价 ${n2(row.low)}（防守位）→ 回调至回撤位、企稳收阳后出手（见后续 B 标记）`;
-      body = `<div class="trade-reason-box" style="--trc:#f5c542"><div class="trade-reason-head"><b>大阳标记</b>：结构起点（后续买入的防守基准）</div><div class="trade-reason-detail">${esc(reason)}</div></div>`;
+      body = kv('触发时间', `${esc(hit.time)} 收盘（大阳线确认）`)
+        + kv('当日表现', `${pct != null ? (pct >= 0 ? '+' : '') + pct.toFixed(2) : '--'}% · 收 ${n2(row.close)} · 量能 ${volX != null ? volX.toFixed(1) : '--'}×60日均量`)
+        + kv('防守位', `大阳线最低 ${n2(row.low)}`)
+        + `<div class="tip-desc" style="--trc:#f5c542">后续回调进入击球区后触发买入（见 B 标记）</div>`;
     } else if (hit.side === 'B') {
-      const weak = hit.grade === 'weak';
-      head = `B 买入${hit.grade ? (weak ? ' · 弱信号（半仓）' : ' · 强信号（满仓）') : ''} · ${hit.strategy}`;
-      color = weak ? '#f59e0b' : '#f43f5e';
-      const gradeNote = hit.grade ? `｜ 信号强度：${weak ? '弱信号' : '强信号'}——出手阳线实体 ${hit.sigBody != null ? hit.sigBody + '%' : '--'}、量能为前 60 日均量 ${hit.sigVolX != null ? hit.sigVolX + ' 倍' : '--'}（强信号 = 实体 ≥5% 且量能 ≤1.5 倍，满仓买入；否则为弱信号，半仓买入）` : '';
-      const fillNote = hit.filled === false ? '【模拟账户未成交 · 仅信号回放】' : hit.filled ? '【模拟已买入】' : '';
-      const detail = `${hit.time} · ${fillNote ? fillNote + ' · ' : ''}${hit.reason || '三阴不破阳出手信号，当日收盘价买入'}${gradeNote}`;
-      body = tradeReasonHtml('B', buyCondName(hit), hit.price, detail);
+      color = hit.grade === 'weak' ? '#f59e0b' : '#f43f5e';
+      head = `B 买入 · ${hit.strategy}`;
+      badge = hit.filled === false ? '未成交·仅信号回放' : hit.filled ? '模拟已买入' : '';
+      body = kv('触发时间', esc(markBuyTime(hit)))
+        + kv('成交价', n2(hit.price), 'num')
+        + kv('触发条件', esc(buyCondName(hit)))
+        + `<div class="tip-desc" style="--trc:${color}">${esc(markBuySummary(hit))}</div>`;
     } else {
       const cond = sellCondName(hit.exit, exitText);
-      head = `S 卖出 · ${hit.strategy}${hit.exit ? ` · ${cond}` : ''}`;
+      head = `S 卖出 · ${hit.strategy}`;
       color = '#10b981';
-      const fillNote = hit.filled === false ? '【模拟账户未成交 · 仅信号回放】' : hit.filled ? '【模拟已成交】' : '';
-      const detail = `${hit.time} · ${fillNote ? fillNote + ' · ' : ''}${hit.reason || '条件单触发卖出'}`;
-      body = tradeReasonHtml('S', cond, hit.price, detail);
+      badge = hit.filled === false ? '未成交·仅信号回放' : hit.filled ? '模拟已成交' : '';
+      body = kv('触发时间', esc(markSellTime(hit)))
+        + kv('成交价', n2(hit.price), 'num')
+        + kv('触发条件', esc(cond))
+        + `<div class="tip-desc" style="--trc:${color}">${esc(markSellSummary(hit, cond))}</div>`;
     }
-    tip.innerHTML = `<b><i style="background:${color}"></i>${esc(head)}</b>${body}`;
+    tip.innerHTML = `<b><i style="background:${color}"></i>${esc(head)}${badge ? `<span class="tip-badge${hit.filled === false ? ' warn' : ''}">${esc(badge)}</span>` : ''}</b>${body}`;
     tip.style.display = 'block';
     const tw = tip.offsetWidth || 260;
     tip.style.left = `${Math.min(Math.max(mx - tw / 2, 8), Math.max(box.clientWidth - tw - 8, 8))}px`;
@@ -2872,9 +2931,10 @@ function renderModalChart() {
         const mk = near._mk;
         const isBuy = mk.side === 'B';
         const cond = isBuy ? buyCondName(mk) : sellCondName(mk.exit, (S.trades && S.trades.exitText) || {});
-        const fillNote = mk.filled === false ? ' · 模拟账户未成交（仅信号回放）' : mk.filled ? ' · 模拟已买入' : '';
-        const detail = `${mk.strategy || ''}${fillNote}${mk.reason ? ' · ' + mk.reason : ''}`;
-        setCandleInfo(tradeReasonText(mk.side, cond, mk.price, detail));
+        const fillNote = mk.filled === false ? ' · 模拟未成交（仅信号回放）' : mk.filled ? ' · 模拟已成交' : '';
+        const timeTxt = isBuy ? markBuyTime(mk) : markSellTime(mk);
+        const summary = isBuy ? markBuySummary(mk) : markSellSummary(mk, cond);
+        setCandleInfo(`${isBuy ? 'B 买入' : 'S 卖出'} · ${mk.strategy || ''}${fillNote} · ${cond} · 触发 ${timeTxt} · 价 ${mk.price != null ? n2(mk.price) : '--'} · ${summary}`);
         return;
       }
       const d = param.seriesData.get(area);
@@ -3105,8 +3165,19 @@ function fillStockTrades(code) {
         <td class="num ${cls(x.pnl)}">${x.pnl >= 0 ? '+' : ''}¥${n2(x.pnl)}</td>
         <td class="num ${cls(x.pnlPct)}">${pctTxt(x.pnlPct)}</td>
         <td class="st-reason">
-          ${tradeReasonHtml('B', buyCondName(x), x.buyPrice, x.buyReason || '')}
-          ${tradeReasonHtml('S', sellCondName(x.exit, exitText), x.sellPrice, x.sellReason || exitText[x.exit] || x.exit || '')}
+          ${(() => {
+            const bm = { time: x.buyDate, strategyId: x.strategyId, buyMode: x.buyMode, actionLow: x.actionLow, defend: x.defend, reason: x.buyReason || '' };
+            const sm = { time: x.sellDate, price: x.sellPrice, exit: x.exit, trailLine: x.trailLine, peakPct: x.peakPct, actionLow: x.actionLow, holdDays: x.holdDays, reason: x.sellReason || '' };
+            const sCond = sellCondName(x.exit, exitText);
+            return `<div class="trade-reason-box compact" style="--trc:#fb7185">
+              <div class="trade-reason-head"><b>B 买入</b> · ${esc(buyCondName(x))} · <span class="num">${n2(x.buyPrice)}</span></div>
+              <div class="trade-reason-detail"><b>触发时间</b> ${esc(markBuyTime(bm))}｜${esc(markBuySummary(bm))}</div>
+            </div>
+            <div class="trade-reason-box compact" style="--trc:#34d399">
+              <div class="trade-reason-head"><b>S 卖出</b> · ${esc(sCond)} · <span class="num">${n2(x.sellPrice)}</span></div>
+              <div class="trade-reason-detail"><b>触发时间</b> ${esc(markSellTime(sm))}｜${esc(markSellSummary(sm, sCond))}</div>
+            </div>`;
+          })()}
         </td>
       </tr>`).join('')}
       </tbody></table></div></details>`;

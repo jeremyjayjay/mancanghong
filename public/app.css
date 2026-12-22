@@ -366,12 +366,19 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .stop-tip>span{color:#93a3ba;display:block}
 .stop-tip.trade-tip>b i{width:8px;height:8px;border-radius:50%}
 .stop-tip.trade-tip{max-width:360px}
+.trade-tip .tip-kv{display:flex;gap:8px;line-height:1.6;font-size:12.5px}
+.trade-tip .tip-kv>span{color:#7f91aa;flex:none;min-width:52px}
+.trade-tip .tip-kv>b{color:#e6edf7;font-weight:600}
+.trade-tip .tip-desc{margin-top:5px;padding:4px 8px;border-left:2px solid var(--trc,#38bdf8);border-radius:4px;background:rgba(15,23,42,.72);color:#b6c5d9;font-size:12px;line-height:1.55;white-space:normal;word-break:break-word}
+.trade-tip .tip-badge{margin-left:auto;font-size:11px;font-weight:500;padding:1px 6px;border-radius:5px;background:rgba(34,211,238,.12);color:#67e8f9;white-space:nowrap}
+.trade-tip .tip-badge.warn{background:rgba(245,158,11,.14);color:#fbbf24}
 /* 买卖理由统一高亮块：买入/卖出理由：由xxx条件触发，触发价xx */
 .trade-reason-box{margin:5px 0;padding:6px 9px;border:1px solid rgba(148,163,184,.18);border-left:3px solid var(--trc,#fb7185);border-radius:7px;background:rgba(15,23,42,.78);font-size:12px;line-height:1.55}
 .trade-reason-box.compact{margin:3px 0;padding:4px 7px;font-size:11.5px;line-height:1.45}
 .trade-reason-head{color:var(--trc,#fb7185);font-weight:600}
 .trade-reason-head b{color:#fff;display:inline;font-size:inherit;margin:0}
 .trade-reason-detail{color:#9fb0c7;margin-top:3px;font-size:11.5px;white-space:pre-wrap;word-break:break-word}
+.trade-reason-detail b{color:#cbd5e1;font-weight:600}
 .reason-mini{font-size:11.5px;line-height:1.45;margin-top:3px;padding:2px 6px;border-radius:5px;border-left:2px solid #fb7185;background:rgba(251,113,133,.1);color:#fda4af}
 .reason-mini b{color:#fff}
 .reason-mini.sell{border-left-color:#34d399;background:rgba(52,211,153,.1);color:#6ee7b7}
