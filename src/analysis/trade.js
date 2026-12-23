@@ -7,7 +7,7 @@
 // 规则（止损/止盈盘中触发，成交价为动态触发价）：
 //   ① 破位止损：盘中最低价跌破出手阳线最低价（买入手法被证伪，最优先）
 //   ② 小亏止损：盘中最低价触及成本 ×(1+stopPct)（舍不得亏小钱就会亏大钱）
-//      仅非三阴战法适用；三阴不破阳不设小亏止损（只按 ① 破位 / ③ 移动止盈 / ④ 10日线 / ⑤ 时间）
+//      仅非三阴战法适用；涨停回调战法不设小亏止损（只按 ① 破位 / ③ 移动止盈 / ④ 10日线 / ⑤ 时间）
 //   ③ 移动止盈：只有持仓已产生浮盈才谈止盈——理论最高浮盈 = 买入后已收盘K线中「收盘价高于成本」
 //      的那些K线的最高价区间（盘中冲高但收跌不算盈利）；当日最高价需收盘确认，不含当日。
 //      从未盈利或浮盈未达启用门槛（trailMinPct，默认 6%）时不设止盈线，避免小赚被洗出，
@@ -132,7 +132,7 @@ function checkExitDay(rows, k, tr, R, histHigh) {
     const recovered = day.close >= tr.actionLow;
     if (!recovered) cands.push({ exit: 'break', price: day.close, closeFill: true });
   }
-  // ② 小亏止损：盘中最低价触及成本 ×(1+stopPct)；stopPct 为 null 表示该战法不设此项（三阴不破阳）
+  // ② 小亏止损：盘中最低价触及成本 ×(1+stopPct)；stopPct 为 null 表示该战法不设此项（涨停回调战法）
   if (R.stopPct != null) {
     const stopPrice = tr.buyPrice * (1 + R.stopPct / 100);
     if (day.low <= stopPrice) cands.push({ exit: 'stop', price: stopPrice });
@@ -252,7 +252,7 @@ function exitNextDay(rows, u, tr) {
 function simulateTrades(rows, p, R, meta) {
   const trades = [];
   let skippedHigh = 0;
-  R = { ...R, stopPct: null }; // 三阴不破阳：已去除小亏止损（只按破位 / 移动止盈 / 10日线 / 时间）
+  R = { ...R, stopPct: null }; // 涨停回调战法：已去除小亏止损（只按破位 / 移动止盈 / 10日线 / 时间）
   const n = rows.length;
   const sd = p.shadeDays || 2;
   const lookback = p.lookbackDays || 10;
@@ -318,7 +318,7 @@ function simulateTrades(rows, p, R, meta) {
       code: meta.code,
       name: meta.name || meta.code,
       strategyId: meta.strategyId || 'sanyin',
-      strategyName: meta.strategyName || '三阴不破阳',
+      strategyName: meta.strategyName || '涨停回调战法',
       bigDate: big.date,
       buyIdx: t,
       buyDate: a.date,

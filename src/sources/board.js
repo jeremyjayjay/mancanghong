@@ -1,6 +1,6 @@
 'use strict';
 
-// 全市场数据：代码列表（新浪）+ 日 K 缓存（新浪），供「三阴不破阳」与市场宽度使用
+// 全市场数据：代码列表（新浪）+ 日 K 缓存（新浪），供「涨停回调战法」与市场宽度使用
 const { fetchText, pool } = require('../http');
 const { fetchKlineSina } = require('./market');
 const { isMainBoard, isST } = require('../config');
@@ -36,7 +36,7 @@ async function allAshareCodes() {
   return out;
 }
 
-// 沪深主板且非 ST（三阴不破阳扫描范围）
+// 沪深主板且非 ST（涨停回调战法扫描范围）
 async function mainBoardCodes() {
   if (codesCache.codes.length && Date.now() - codesCache.at < CODES_TTL) return codesCache.codes;
   const all = await allAshareCodes();
@@ -57,7 +57,7 @@ async function ensureKlines(codes) {
     }
     const task = (async () => {
       try {
-        // 320 根 ≈ 15 个月：保证三阴战法历史回测 / 模拟交易覆盖完整近一年（70 根只有约 3.5 个月）
+        // 320 根 ≈ 15 个月：保证涨停回调战法历史回测 / 模拟交易覆盖完整近一年（70 根只有约 3.5 个月）
         const rows = await fetchKlineSina(code, 320);
         if (rows.length) klineStore.set(code, { at: Date.now(), rows });
       } finally {

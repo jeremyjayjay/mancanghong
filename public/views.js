@@ -160,7 +160,7 @@ function orderPadView() {
       have.add(normCode(it.code));
       const live = liveByCode.get(normCode(it.code));
       buyList.push({
-        code: it.code, name: it.name, strategyId: 'sanyin', strategyName: '三阴不破阳',
+        code: it.code, name: it.name, strategyId: 'sanyin', strategyName: '涨停回调战法',
         price: live && live.price > 0 ? live.price : it.open,
         changePct: live ? live.changePct : null,
         zonePx: it.zonePx, defense: it.defense,
@@ -715,7 +715,7 @@ function strategiesView() {
   if (S.poolPage !== page) S.poolPage = page;
   const pageItems = items.slice((page - 1) * size, page * size);
   const tabTip = tab === 'action'
-    ? (focusSanyin ? '击球区 = 大阳线最低价 ×1.02，价格回落触及即达标（不等确认阳线）；每日最多 5 笔、先触及先买（名额排序与模拟交易同源）；模拟账户再校验可用仓位与持仓数上限：实际成交标【已买入 价格·股数】，名额已满/仓位已满/资金不足等标【满足条件未成交 · 原因】；未成交仅记录、不进挂单与胜率，次日随出手池移出、不回流观察池（出现新结构再重新入池）' : (focusSid ? '该战法结构条件全部成立即进入出手池；是否模拟成交以模拟账户真实持仓为准（仓位/资金/名额限制会标未成交原因）' : '三阴不破阳看击球区，其余战法看结构条件；出手池展示全部达标信号及模拟成交状态'))
+    ? (focusSanyin ? '击球区 = 大阳线最低价 ×1.02，价格回落触及即达标（不等确认阳线）；每日最多 5 笔、先触及先买（名额排序与模拟交易同源）；模拟账户再校验可用仓位与持仓数上限：实际成交标【已买入 价格·股数】，名额已满/仓位已满/资金不足等标【满足条件未成交 · 原因】；未成交仅记录、不进挂单与胜率，次日随出手池移出、不回流观察池（出现新结构再重新入池）' : (focusSid ? '该战法结构条件全部成立即进入出手池；是否模拟成交以模拟账户真实持仓为准（仓位/资金/名额限制会标未成交原因）' : '涨停回调战法看击球区，其余战法看结构条件；出手池展示全部达标信号及模拟成交状态'))
     : (focusSanyin ? '涨停大阳后缩量回调中（允许夹阳线），现价距击球区 ≤ 8% → 观察池（击球区预警），等价格回落到击球区即出手；股价高于 50 元的标的直接排除' : (focusSid ? '结构尚未满足出手条件' : '结构尚未达到出手条件'));
   return `
   ${banner()}
@@ -748,7 +748,7 @@ function strategiesView() {
   <div class="pool-head" id="poolSection">
     <div>
       <div class="card-t">战法池 ${focusSid ? `· ${esc((list.find((s) => s.id === focusSid) || {}).name || '')}` : ''}</div>
-      <div class="card-s">三阴不破阳（击球区口径）：股价 ≤ 50 元（高于 50 元直接排除，不进观察池也不出手）；击球区 = 大阳线最低价 ×1.02，价格回落触及即达标（不等确认阳线）；前提 = 缩量回调已完成（回调段 ≥ 2 根阴线，最近一根阴线量能非回调段最高）+ 未连续两日收盘跌破大阳线最低价（假破位容忍）；观察池 = 结构成立且现价距击球区 ≤ 8%（击球区预警）；出手池 = 当日全部达标信号（不再只显示前 5）：模拟账户校验每日 5 笔名额与可用仓位/持仓数上限，已买入按真实持仓标【已买入 价格·股数】，名额已满/仓位已满/资金不足等标【满足条件未成交 · 原因】，未成交不进挂单与胜率、次日移出且不回流观察池；大盘绿盘当日不买；卖出只代表单笔交易结束，标的仍可再次进池；信号胜率为全量历史事件口径（含未成交，参考）：收盘涨过买入价 = 兑现计胜，收盘跌破大阳线最低价未收回 = 破位计负（模拟账户实际成交胜率见模拟交易页）；大阳线超过 10 个交易日自动移出观察池。其余战法（N 字形 / 连续跌停 / 龙头弱转强 / 短线抓妖）按各自结构条件进出池，并同样按模拟账户持仓标注已买入/未成交。三阴不破阳：盘中每 1 分钟刷新 · 盘后每 2 小时复核；连续跌停：盘中每 2.5 分钟 · 盘后每 2 小时；N 字战法：出手池盘中 1 分钟 / 观察池盘中 5 分钟 · ${scanNote}</div>
+      <div class="card-s">涨停回调战法（击球区口径）：股价 ≤ 50 元（高于 50 元直接排除，不进观察池也不出手）；击球区 = 大阳线最低价 ×1.02，价格回落触及即达标（不等确认阳线）；前提 = 缩量回调已完成（回调段 ≥ 2 根阴线，最近一根阴线量能非回调段最高）+ 未连续两日收盘跌破大阳线最低价（假破位容忍）；观察池 = 结构成立且现价距击球区 ≤ 8%（击球区预警）；出手池 = 当日全部达标信号（不再只显示前 5）：模拟账户校验每日 5 笔名额与可用仓位/持仓数上限，已买入按真实持仓标【已买入 价格·股数】，名额已满/仓位已满/资金不足等标【满足条件未成交 · 原因】，未成交不进挂单与胜率、次日移出且不回流观察池；大盘绿盘当日不买；卖出只代表单笔交易结束，标的仍可再次进池；信号胜率为全量历史事件口径（含未成交，参考）：收盘涨过买入价 = 兑现计胜，收盘跌破大阳线最低价未收回 = 破位计负（模拟账户实际成交胜率见模拟交易页）；大阳线超过 10 个交易日自动移出观察池。其余战法（N 字形 / 连续跌停 / 龙头弱转强 / 短线抓妖）按各自结构条件进出池，并同样按模拟账户持仓标注已买入/未成交。涨停回调战法：盘中每 1 分钟刷新 · 盘后每 2 小时复核；连续跌停：盘中每 2.5 分钟 · 盘后每 2 小时；N 字战法：出手池盘中 1 分钟 / 观察池盘中 5 分钟 · ${scanNote}</div>
     </div>
     <div class="chips">
       ${chip('全部战法', !focusSid, 'data-pool-clear="1"')}
@@ -1538,7 +1538,7 @@ function tradesView() {
   const allTrades = [...(t.closed || []), ...(t.open || [])];
   const stratList = (t.strategies && t.strategies.length)
     ? t.strategies
-    : [...new Map(allTrades.map((x) => [x.strategyId || 'sanyin', x.strategyName || '三阴不破阳'])).entries()]
+    : [...new Map(allTrades.map((x) => [x.strategyId || 'sanyin', x.strategyName || '涨停回调战法'])).entries()]
       .map(([id, name]) => ({ id, name }));
   const tabBar = `<div class="live-tabs" style="margin:12px 0 0">
     <button class="f-chip ${(S.tradeTab || 'detail') === 'detail' ? 'on' : ''}" data-trade-tab="detail">交易明细</button>
@@ -1707,11 +1707,11 @@ function tradesView() {
       <div class="row"><span class="tag">口径</span><div style="flex:1">短线套利，买入后最多持有 1 个交易日（次日必卖），不参与移动止盈 / 10 日线 / 时间止损体系；日 K 无法还原分时，用开盘价与盘中最高价近似 10:00 前的走势；次日封死跌停卖不出去 → 顺延至下一交易日能卖出时按开盘价成交；收益已计入佣金万 1（买卖双边，单笔最低 5 元）与印花税千 0.5（卖出）</div></div>
       ` : `
       <div class="row"><span class="tag gn">① 破位</span><div style="flex:1">盘中最低价跌破出手阳线最低价 → 收盘确认：收盘站回最低价上方（含低开后拉回）继续持有；收盘仍未收回才按破位止损卖出</div></div>
-      <div class="row"><span class="tag gn">② 小亏</span><div style="flex:1">${stratId === 'sanyin' ? '<b>三阴不破阳已去除本项</b>：不设小亏止损，未盈利时只按 ① 破位（出手阳线最低价）持有，直到破位或时间止损' : `盘中触及成本 ${R.stopPct != null ? R.stopPct : -5}% → 盘中触发立即止损（舍不得亏小钱就会亏大钱）；三阴不破阳战法不设本项`}</div></div>
-      <div class="row"><span class="tag am">③ 移动止盈</span><div style="flex:1"><b>只有持仓已产生浮盈才谈止盈</b>：理论最高浮盈 = 买入后<b>收盘价高于成本</b>的已收盘 K 线的最高点（盘中冲高但收跌不算盈利；当日最高价需收盘确认，不含当日）→ 浮盈达到 ${R.trailMinPct != null ? R.trailMinPct : 6}% 后才启用，止盈线 = 成本 + 理论浮盈 × ${R.trailPct != null ? Math.round(R.trailPct * 100) : 70}%（随峰值抬高、只升不降）；浮盈未达门槛时不设止盈线，避免小赚被洗出（未盈利时按破位止损；非三阴战法另有小亏 -5%）；冲高回落或跳空低开低走跌破止盈线才卖出，低开高走不触发</div></div>
+      <div class="row"><span class="tag gn">② 小亏</span><div style="flex:1">${stratId === 'sanyin' ? '<b>涨停回调战法已去除本项</b>：不设小亏止损，未盈利时只按 ① 破位（出手阳线最低价）持有，直到破位或时间止损' : `盘中触及成本 ${R.stopPct != null ? R.stopPct : -5}% → 盘中触发立即止损（舍不得亏小钱就会亏大钱）；涨停回调战法不设本项`}</div></div>
+      <div class="row"><span class="tag am">③ 移动止盈</span><div style="flex:1"><b>只有持仓已产生浮盈才谈止盈</b>：理论最高浮盈 = 买入后<b>收盘价高于成本</b>的已收盘 K 线的最高点（盘中冲高但收跌不算盈利；当日最高价需收盘确认，不含当日）→ 浮盈达到 ${R.trailMinPct != null ? R.trailMinPct : 6}% 后才启用，止盈线 = 成本 + 理论浮盈 × ${R.trailPct != null ? Math.round(R.trailPct * 100) : 70}%（随峰值抬高、只升不降）；浮盈未达门槛时不设止盈线，避免小赚被洗出（未盈利时按破位止损；非涨停回调战法另有小亏 -5%）；冲高回落或跳空低开低走跌破止盈线才卖出，低开高走不触发</div></div>
       <div class="row"><span class="tag cy">④ 10日线</span><div style="flex:1">浮盈期间（最高理论值已刷新），<b>连续 2 日收盘跌破 10 日线</b>（过滤单日假摔）→ 收盘价提前止盈离场，不用等 70% 回撤；买入后从未站上 10 日线（无下穿动作）不触发</div></div>
       <div class="row"><span class="tag vi">⑤ 时间</span><div style="flex:1">持有 ${R.maxHoldDays != null ? R.maxHoldDays : 10} 个交易日收盘仍未盈利 → 收盘价离场换仓</div></div>
-      <div class="row"><span class="tag">口径</span><div style="flex:1">${stratId === 'sanyin' ? '三阴买入成交方式：开盘价已在击球区下方（≤ 击球区价）→ 开盘即成交，按开盘价；开盘价高于击球区 → 挂条件单，盘中回落触及击球区按击球区价成交（每笔记录与明细均标注「开盘价成交 / 条件单·回落触发」）；' : stratId === 'all' ? '三阴不破阳：开盘价已在击球区下方 → 开盘即成交，否则挂条件单、盘中回落触及击球区按击球区价成交（明细均标注「开盘价成交 / 条件单·回落触发」）；其他战法按出手日收盘价（龙头弱转强 A 轨按开盘价）；' : '买入按出手日收盘价（龙头弱转强 A 轨按开盘价）；'}卖出按盘中条件单动态价格成交（盘中曾高于触发价 → 按触发价成交；跳空低开全日在触发价下方 → 按开盘价）；10日线止盈与时间止损按收盘价；收盘封死跌停（跌幅 ≥9.8% 且收在最低价）当日卖不出去 → 保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、盘中打开按跌停价成交、全天封死继续顺延；同一日按触发价从高到低（先跌破者先成交）判定；收益已计入佣金万 1（买卖双边，单笔最低 5 元）与印花税千 0.5（卖出）</div></div>
+      <div class="row"><span class="tag">口径</span><div style="flex:1">${stratId === 'sanyin' ? '涨停回调战法买入成交方式：开盘价已在击球区下方（≤ 击球区价）→ 开盘即成交，按开盘价；开盘价高于击球区 → 挂条件单，盘中回落触及击球区按击球区价成交（每笔记录与明细均标注「开盘价成交 / 条件单·回落触发」）；' : stratId === 'all' ? '涨停回调战法：开盘价已在击球区下方 → 开盘即成交，否则挂条件单、盘中回落触及击球区按击球区价成交（明细均标注「开盘价成交 / 条件单·回落触发」）；其他战法按出手日收盘价（龙头弱转强 A 轨按开盘价）；' : '买入按出手日收盘价（龙头弱转强 A 轨按开盘价）；'}卖出按盘中条件单动态价格成交（盘中曾高于触发价 → 按触发价成交；跳空低开全日在触发价下方 → 按开盘价）；10日线止盈与时间止损按收盘价；收盘封死跌停（跌幅 ≥9.8% 且收在最低价）当日卖不出去 → 保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、盘中打开按跌停价成交、全天封死继续顺延；同一日按触发价从高到低（先跌破者先成交）判定；收益已计入佣金万 1（买卖双边，单笔最低 5 元）与印花税千 0.5（卖出）</div></div>
       `}
     </div>
   </details></div>
@@ -2159,7 +2159,7 @@ function maybePopupActionSignal() {
       <div style="font-size:18px;font-weight:700;color:#e2e8f0;margin-bottom:8px">${esc(hit.name || '')} <span style="font-size:12px;color:#94a3b8">${esc(String(hit.code || '').toUpperCase())}</span></div>
       <div style="font-size:13px;color:#cbd5e1;line-height:1.7">${esc(hit.desc)}</div>
       ${hit.reasonSide ? tradeReasonHtml(hit.reasonSide, hit.reasonCond, hit.reasonPrice, '') : ''}
-      <div style="margin-top:10px;font-size:12px;color:#94a3b8">已进入今日出手池，请到「战法 · 三阴不破阳」确认；同一标的当天只提醒一次。</div>
+      <div style="margin-top:10px;font-size:12px;color:#94a3b8">已进入今日出手池，请到「战法 · 涨停回调战法」确认；同一标的当天只提醒一次。</div>
     </div>
     <div style="padding:0 18px 18px"><button id="sigModalOk" style="width:100%;padding:11px;border:0;border-radius:10px;background:#22c55e;color:#04120a;font-weight:700;font-size:14px;cursor:pointer">知道了</button></div>
   </div>`;
@@ -2340,7 +2340,7 @@ function saveMaConfig(cfg) {
   try { localStorage.setItem(MA_KEY, JSON.stringify(cfg)); } catch (err) { /* 本地存储不可用时忽略 */ }
 }
 let lwcResizeObserver = null;
-let lwcMarkDate = null; // 从三阴不破阳池跳转时参考的涨停大阳线日期（仅个股日K高亮）
+let lwcMarkDate = null; // 从涨停回调战法池跳转时参考的涨停大阳线日期（仅个股日K高亮）
 let lwcStopLines = null; // 出手池信号/模拟交易持仓的条件止损止盈线（仅日K绘制，悬停显示点位与理由）
 let lwcStopHoverCleanup = null; // 止损线悬停 tooltip 的清理函数
 let lwcTradeMarks = []; // 模拟交易买卖点（B/S）：从战法池 / 模拟交易 / 挂单入口跳转时绘制
@@ -2623,7 +2623,7 @@ function bigDateFor(code, own) {
 }
 
 function stopLinesFrom(x) {
-  const strategy = x.strategyName || '三阴不破阳';
+  const strategy = x.strategyName || '涨停回调战法';
   const sanyinSig = x.strategyId === 'sanyin' && x.zonePx != null; // 三阴出手池信号：买入价＝击球区，防守线＝大阳线最低价
   const buy = x.buyPrice != null ? Number(x.buyPrice)
     : sanyinSig ? Number(x.zonePx)
@@ -2645,11 +2645,11 @@ function stopLinesFrom(x) {
   }
   // 连续跌停：短线套利次日必卖，不设止损/止盈线
   if (x.strategyId === 'limitdown') return null;
-  // 三阴不破阳战法已去除小亏止损：只显示破位止损线
+  // 涨停回调战法已去除小亏止损：只显示破位止损线
   const isSanyin = !x.strategyId || x.strategyId === 'sanyin';
   if (isSanyin) {
     return [
-      { price: +low.toFixed(2), color: '#fb7185', label: '破位止损', strategy, reason: `收盘跌破大阳线最低价 ${n2(low)} 且未收回 → 击球区失守、手法被证伪，条件单触发卖出（买入价约 ${buy != null ? n2(buy) : '--'}，止损幅度约 2%）；三阴不破阳不设小亏止损` }
+      { price: +low.toFixed(2), color: '#fb7185', label: '破位止损', strategy, reason: `收盘跌破大阳线最低价 ${n2(low)} 且未收回 → 击球区失守、手法被证伪，条件单触发卖出（买入价约 ${buy != null ? n2(buy) : '--'}，止损幅度约 2%）；涨停回调战法不设小亏止损` }
     ];
   }
   const small = +(buy * (1 + R.stopPct / 100)).toFixed(2);
@@ -2677,7 +2677,7 @@ function tradeMarksFor(code) {
   }
   for (const x of all) {
     if (!want || norm(x.code) !== want) continue;
-    const strategy = x.strategyName || '三阴不破阳';
+    const strategy = x.strategyName || '涨停回调战法';
     const strategyId = x.strategyId || 'sanyin';
     const filled = accFilled.has(`${strategyId}|${norm(x.code)}|${x.buyDate || ''}`);
     if (x.bigDate && !seenBig.has(String(x.bigDate))) {
@@ -3257,7 +3257,7 @@ function fillStockTrades(code) {
   const groups = new Map();
   for (const x of rows) {
     const sid = x.strategyId || 'sanyin';
-    if (!groups.has(sid)) groups.set(sid, { name: x.strategyName || '三阴不破阳', list: [] });
+    if (!groups.has(sid)) groups.set(sid, { name: x.strategyName || '涨停回调战法', list: [] });
     groups.get(sid).list.push(x);
   }
   let html = '';
@@ -3854,6 +3854,164 @@ loadAll();
 const LIVE_PERIODS = [['day', '每日复盘'], ['week', '每周复盘'], ['month', '每月复盘']];
 const money = (v) => `¥${Math.round(Number(v) || 0).toLocaleString('zh-CN')}`;
 const signed = (v) => `${Number(v) >= 0 ? '+' : '-'}${money(Math.abs(Number(v) || 0))}`;
+const LIVE_OPS_DONE_KEY = 'qai_live_ops_done_v1'; // 今日操作提示确认记录：{ 'YYYY-MM-DD': { 操作key: 确认时间 } }
+
+// 系统战法名列表（实盘战法下拉 / 操作提示筛选统一口径）
+function systemStrategyNames() {
+  const list = (S.trades && S.trades.strategies) || (S.strategies || []).map((s) => ({ id: s.id, name: s.name }));
+  return [...new Set(list.map((s) => s.name).filter(Boolean))];
+}
+
+// 今日出手指导：按大盘开盘绿盘门槛 + 模拟账户仓位/名额给出是否出手及理由
+function liveGuideView() {
+  const dl = S.sanyinDayLimit || {};
+  if (!dl.date) return `<div class="card mt"><div class="card-h"><div><div class="card-t">今日出手指导</div></div></div><div class="empty">加载中…</div></div>`;
+  const acts = (S.signals || []).filter((x) => x.strategyId === 'sanyin' && x.stage === 'action');
+  const watch = (S.signals || []).filter((x) => x.strategyId === 'sanyin' && x.stage === 'watch').length;
+  const th = dl.greenThresholdPct != null ? Number(dl.greenThresholdPct) : 0.2;
+  const openPct = dl.greenOpenPct != null ? Number(dl.greenOpenPct) : null;
+  const greenTxt = openPct != null && openPct < 0
+    ? `沪深300 开盘低开 ${n2(Math.abs(openPct))}%${Math.abs(openPct) >= th ? `（超过 ${th}% 阈值）` : ''}`
+    : `沪深300 开盘低开超 ${th}%`;
+  const bjDay = bjClock().day;
+  let tone = 'warn';
+  let verdict = '暂不出手';
+  let line = `今日暂不建议出手，暂未触发击球区达标信号（涨停回调战法观察池 ${watch} 只待命）`;
+  if (bjDay === 0 || bjDay === 6) {
+    tone = 'warn';
+    verdict = '休市';
+    line = '今日休市，不建议出手（非交易日，下一个交易日再按规则执行）';
+  } else if (dl.greenDay) {
+    tone = 'err';
+    verdict = '不建议出手';
+    line = `今日不建议出手，${greenTxt}，绿盘日不开新仓（持仓卖出不受影响）`;
+  } else if (dl.posLimit > 0 && dl.posCount != null && dl.posCount >= dl.posLimit) {
+    tone = 'err';
+    verdict = '不建议出手';
+    line = `今日不建议出手，模拟账户仓位已满（${dl.posCount}/${dl.posLimit}），无新开仓额度`;
+  } else if (dl.perDay > 0 && dl.boughtCount >= dl.perDay) {
+    tone = 'err';
+    verdict = '不建议出手';
+    line = `今日不建议出手，每日出手名额已用尽（${dl.boughtCount}/${dl.perDay}）`;
+  } else if (acts.length) {
+    tone = 'ok';
+    verdict = '可出手';
+    line = `今日可出手，涨停回调战法已触发 ${acts.length} 只出手信号${dl.boughtCount ? `，模拟已买入 ${dl.boughtCount} 只` : ''}${dl.unfilledCount ? `，未成交 ${dl.unfilledCount} 只` : ''}，详见下方操作提示`;
+  }
+  return `<div class="card mt live-guide ${tone}">
+    <div class="card-h">
+      <div><div class="card-t">今日出手指导</div>
+        <div class="card-s">按大盘开盘绿盘门槛与模拟账户仓位自动判定 · ${esc(dl.date)}</div></div>
+      <span class="chip ${tone === 'ok' ? 'ok' : tone === 'err' ? 'err' : 'warn'}">${verdict}</span>
+    </div>
+    <div class="live-guide-reason">${esc(line)}</div>
+  </div>`;
+}
+
+// 今日操作提示：系统战法触发的买入/卖出挂单提示（按战法可筛选；确认状态存 localStorage）
+function liveOpsItems() {
+  const dl = S.sanyinDayLimit || {};
+  const out = [];
+  const bjDay = bjClock().day;
+  if (bjDay === 0 || bjDay === 6) return out; // 非交易日无操作提示
+  // 买入：系统模拟实际成交的出手信号（受每日名额/仓位/绿盘约束，未成交不提示）
+  for (const x of (S.signals || [])) {
+    if (x.stage !== 'action' || x.execState !== 'bought') continue;
+    if (x.strategyId === 'sanyin' && dl.greenDay) continue;
+    const px = signalTriggerPx(x);
+    if (!(px > 0)) continue;
+    out.push({
+      key: `B|${x.strategyId || 'sanyin'}|${normCode(x.code)}`,
+      side: 'B', code: x.code, name: x.name,
+      strategyName: x.strategyName || '涨停回调战法',
+      price: px,
+      note: `${buyCondName(x)} · 模拟已买入 ${n2(x.execPrice)}${x.execShares ? `（${x.execShares}股）` : ''}`
+    });
+  }
+  // 卖出：模拟账户持仓已触及/跌破卖出线（移动止盈或破位止损）
+  const seen = new Set();
+  for (const a of ((S.trades && S.trades.accounts) || [])) {
+    for (const h of (a.holdings || [])) {
+      const trail = h.trailLine != null && Number(h.trailLine) > 0 ? Number(h.trailLine) : null;
+      const low = h.actionLow != null && Number(h.actionLow) > 0 ? Number(h.actionLow) : null;
+      const line = trail != null ? trail : low;
+      const px = h.marketPrice != null ? Number(h.marketPrice) : null;
+      if (line == null || px == null || !(px <= line)) continue;
+      const key = `S|${a.id || 'sanyin'}|${normCode(h.code)}|${h.buyDate || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        key, side: 'S', code: h.code, name: h.name,
+        strategyName: a.name || h.strategyName || '涨停回调战法',
+        price: line,
+        note: `${trail != null ? '移动止盈' : '破位止损'} · 现价 ${n2(px)} 已跌破卖出线 ${n2(line)}`
+      });
+    }
+  }
+  // 卖出：今日模拟已触发的卖出（已平仓，按成交价提示）
+  for (const tr of ((S.trades && S.trades.closed) || [])) {
+    if (tr.sellDate !== bjToday()) continue;
+    const key = `S|${tr.strategyId || 'sanyin'}|${normCode(tr.code)}|${tr.buyDate || ''}`;
+    if (seen.has(key)) continue;
+    const px = tr.sellPrice != null && Number(tr.sellPrice) > 0 ? Number(tr.sellPrice) : null;
+    if (px == null) continue;
+    seen.add(key);
+    out.push({
+      key, side: 'S', code: tr.code, name: tr.name,
+      strategyName: tr.strategyName || '涨停回调战法',
+      price: px,
+      note: `${sellCondName(tr.exit, S.trades && S.trades.exitText)} · 模拟已卖出 ${n2(px)}（买入 ${n2(tr.buyPrice)}）`
+    });
+  }
+  // 卖出：实盘账本持仓已跌破止损价
+  for (const p of ((S.live && S.live.open) || [])) {
+    const stop = p.planStop != null && Number(p.planStop) > 0 ? Number(p.planStop) : null;
+    const px = p.markPrice != null ? Number(p.markPrice) : null;
+    if (stop == null || px == null || !(px <= stop)) continue;
+    out.push({
+      key: `S|live|${normCode(p.code)}|${p.buyDate || ''}`,
+      side: 'S', code: p.code, name: p.name,
+      strategyName: p.strategy || '未指定战法',
+      price: stop,
+      note: `实盘持仓 · 现价 ${n2(px)} 已跌破止损价 ${n2(stop)}`
+    });
+  }
+  return out;
+}
+
+function liveOpsView() {
+  const strat = S.liveOpsStrategy || 'all';
+  const all = liveOpsItems();
+  const items = strat === 'all' ? all : all.filter((it) => it.strategyName === strat);
+  const doneMap = readStore(LIVE_OPS_DONE_KEY, {})[bjToday()] || {};
+  const pending = all.filter((it) => !doneMap[it.key]).length;
+  const names = [...new Set([...systemStrategyNames(), ...all.map((it) => it.strategyName)])].filter(Boolean);
+  const rows = items.map((it) => {
+    const done = !!doneMap[it.key];
+    const sideTxt = it.side === 'B' ? '买入' : '卖出';
+    return `<div class="live-op-item ${done ? 'done' : 'pending'}">
+      <span class="tag ${it.side === 'B' ? 'rd' : 'gn'}">${sideTxt}</span>
+      <div class="live-op-main">
+        <div class="live-op-t"><b>${esc(it.name || it.code)}</b> <span class="live-cd">${esc(String(it.code).toUpperCase())} · ${esc(it.strategyName)}</span></div>
+        <div class="live-op-d">挂单 <b class="num">${n2(it.price)}</b> 价格${sideTxt} · ${esc(it.note)}</div>
+      </div>
+      ${done
+        ? '<span class="live-op-done">已完成处理</span>'
+        : `<button class="btn sm primary live-op-btn" data-live-op-done="${esc(it.key)}">确认已完成操作</button>`}
+    </div>`;
+  }).join('');
+  return `<div class="card mt live-ops">
+    <div class="card-h">
+      <div><div class="card-t">今日操作提示 <span class="tag ${pending ? 'rd' : 'gn'}">${pending ? `待处理 ${pending}` : '全部已处理'}</span></div>
+        <div class="card-s">系统战法今日触发的买入/卖出挂单提示 · 未确认项呼吸高亮，点击「确认已完成操作」后转为已完成处理</div></div>
+      <select class="trade-sel" data-live-ops-strategy aria-label="按战法筛选">
+        <option value="all"${strat === 'all' ? ' selected' : ''}>全部战法</option>
+        ${names.map((n) => `<option value="${esc(n)}"${strat === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}
+      </select>
+    </div>
+    ${items.length ? `<div class="live-ops-list">${rows}</div>` : `<div class="empty">${strat === 'all' ? '今日暂无触发的操作提示' : '当前战法筛选下暂无操作提示'}</div>`}
+  </div>`;
+}
 
 function liveView() {
   const tab = S.liveTab || 'positions';
@@ -3861,8 +4019,9 @@ function liveView() {
     <button class="f-chip ${tab === 'positions' ? 'on' : ''}" data-live-tab="positions">持仓与记录</button>
     <button class="f-chip ${tab === 'review' ? 'on' : ''}" data-live-tab="review">周期复盘</button>
   </div>`;
-  if (!S.live) return `${banner()}<div class="card"><div class="empty">实盘账本加载中…</div></div>${tabs}`;
-  return `${banner()}${liveAccountView(S.live)}${tabs}${tab === 'review' ? liveReviewView() : liveBookView(S.live)}`;
+  const head = `${liveGuideView()}${liveOpsView()}`;
+  if (!S.live) return `${banner()}${head}<div class="card"><div class="empty">实盘账本加载中…</div></div>${tabs}`;
+  return `${banner()}${head}${liveAccountView(S.live)}${tabs}${tab === 'review' ? liveReviewView() : liveBookView(S.live)}`;
 }
 
 function liveAccountView(d) {
@@ -3892,6 +4051,9 @@ function liveBookView(d) {
   const ev = Number(d.summary && d.summary.equity) || 0;
   const open = d.open || [];
   const closed = d.closed || [];
+  const curStrategy = dr.strategy != null ? String(dr.strategy) : '';
+  const stratNames = [...new Set([...systemStrategyNames(), curStrategy].filter(Boolean))];
+  const stratOpts = `<option value="">请选择战法</option>${stratNames.map((n) => `<option value="${esc(n)}"${curStrategy === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}`;
 
   const form = `<div class="card mt">
     <div class="card-h"><div><div class="card-t">新增一笔</div><div class="card-s">代码填 6 位数字自动补市场前缀 · 卖出价留空=持仓中，填了即清仓</div></div>
@@ -3903,7 +4065,7 @@ function liveBookView(d) {
       <label>成本价<input data-live-draft="buyPrice" type="number" step="0.01" value="${val('buyPrice')}" placeholder="0.00"></label>
       <label>股数<input data-live-draft="shares" type="number" step="100" value="${val('shares')}" placeholder="100"></label>
       <label>止损价<input data-live-draft="planStop" type="number" step="0.01" value="${val('planStop')}" placeholder="可选"></label>
-      <label>战法<input data-live-draft="strategy" value="${val('strategy')}" placeholder="如 三阴不破阳"></label>
+      <label>战法<select data-live-draft="strategy">${stratOpts}</select></label>
       <label class="wide">买入理由<input data-live-draft="reason" value="${val('reason')}" placeholder="为什么买，复盘时对照"></label>
     </div>
   </div>`;
@@ -4270,6 +4432,18 @@ document.addEventListener('change', async (e) => {
     await loadReview(S.reviewPeriod);
     return;
   }
+  const opsStrat = e.target.closest('[data-live-ops-strategy]');
+  if (opsStrat) {
+    S.liveOpsStrategy = opsStrat.value || 'all';
+    render();
+    return;
+  }
+  const draftSel = e.target.closest('select[data-live-draft]');
+  if (draftSel) {
+    if (!S.liveDraft) S.liveDraft = {};
+    S.liveDraft[draftSel.dataset.liveDraft] = draftSel.value;
+    return;
+  }
   const field = e.target.closest('[data-live-field]');
   if (!field) return;
   const v = String(field.value).trim();
@@ -4304,6 +4478,17 @@ document.addEventListener('click', async (e) => {
     S.liveTab = tab.dataset.liveTab;
     render();
     if (S.liveTab === 'review' && !S.review) await loadReview(S.reviewPeriod);
+    return;
+  }
+  const opDone = e.target.closest('[data-live-op-done]');
+  if (opDone) {
+    const store = readStore(LIVE_OPS_DONE_KEY, {});
+    const day = bjToday();
+    if (!store[day]) store[day] = {};
+    store[day][opDone.dataset.liveOpDone] = new Date().toISOString();
+    writeStore(LIVE_OPS_DONE_KEY, store);
+    render();
+    toast('已确认完成操作');
     return;
   }
   const per = e.target.closest('[data-review-period]');
