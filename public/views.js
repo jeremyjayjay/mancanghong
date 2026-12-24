@@ -127,6 +127,16 @@ function signalTriggerPx(x) {
   if (x.buyPrice != null && Number(x.buyPrice) > 0) return Number(x.buyPrice);
   return null;
 }
+// 需求区判定：现价不低于击球区下方 3%（与观察池「距击球区 ≤3%」口径对称）→ 标的仍在需求区内
+const DEMAND_BAND_PCT = 3;
+function inDemandZone(cur, zone) {
+  if (!(cur > 0) || !(zone > 0)) return true;
+  return cur >= zone * (1 - DEMAND_BAND_PCT / 100) - 0.001;
+}
+// 买入挂单价：现价低于击球区（仍在需求区内）时同步下调为现价，避免高价委托
+function buyOrderPx(zone, cur) {
+  return cur > 0 && zone > 0 && cur < zone ? +cur.toFixed(2) : zone;
+}
 function signalBuyReasonHtml(x, detail) {
   const px = signalTriggerPx(x);
   return `<div class="trade-reason-box compact" style="--trc:#fb7185"><div class="trade-reason-head"><b>买入理由</b>：由 <b>${esc(buyCondName(x))}</b> 条件触发，触发价 <b class="num">${px != null ? n2(px) : '--'}</b></div>${detail ? `<div class="trade-reason-detail">${esc(detail)}</div>` : ''}</div>`;
@@ -148,11 +158,32 @@ function orderPadData() {
   const auc = S.sanyinAuction && S.sanyinAuction.date === bjToday() ? S.sanyinAuction : null;
   const aucByCode = new Map(((auc && auc.items) || []).map((it) => [normCode(it.code), it]));
   const liveByCode = new Map(s.map((x) => [normCode(x.code), x]));
-  // 买入：三阴观察池中「距击球区（挂单价）≤3%」的票，按距离由近到远，最多 25 只（券商条件单上限 30）
+  // 买入挂单：与实盘「今日操作提示」同源 —— ① 出手池达标（今日触发、未成交）② 观察池距击球区 ≤3%
+  const orderPxOf = (x) => buyOrderPx(Number(x.zonePx) || 0, Number(x.price) || 0);
   const buyList = s
     .filter((x) => x.strategyId === 'sanyin' && x.stage === 'watch' && x.zonePx > 0 && x.zoneDistPct != null && x.zoneDistPct >= 0 && x.zoneDistPct <= 3)
     .sort((a, b) => a.zoneDistPct - b.zoneDistPct)
-    .slice(0, 25);
+    .map((x) => ({ ...x, stage: 'watch', orderPx: orderPxOf(x) }));
+  // 出手池达标（今日触发、尚未成交）并回买入挂单，保证两张表口径一致
+  const haveAct = new Set(buyList.map((x) => normCode(x.code)));
+  for (const x of s) {
+    if (x.strategyId !== 'sanyin' || x.stage !== 'action') continue;
+    if ((x.actionDate || x.date) !== bjToday()) continue;
+    if (x.execState === 'bought') continue;
+    const c = normCode(x.code);
+    if (haveAct.has(c)) continue;
+    const zp = Number(x.zonePx) || 0;
+    if (!(zp > 0)) continue;
+    haveAct.add(c);
+    const cur = Number(x.price) > 0 ? Number(x.price) : null;
+    if (!inDemandZone(cur, zp)) continue; // 现价已跌出需求区（击球区下方 3%）→ 不再挂单
+    buyList.push({
+      ...x, stage: 'action', zonePx: zp,
+      zoneDistPct: cur != null ? +(((cur - zp) / zp) * 100).toFixed(2) : (x.zoneDistPct != null ? Number(x.zoneDistPct) : null),
+      orderPx: orderPxOf({ ...x, zonePx: zp })
+    });
+  }
+  buyList.sort((a, b) => (a.zoneDistPct == null ? 99 : a.zoneDistPct) - (b.zoneDistPct == null ? 99 : b.zoneDistPct));
   // 竞价快照里的标的若已因开盘触发/破位移出观察池，仍并回表格，保证竞价结果可回看
   if (auc) {
     const have = new Set(buyList.map((x) => normCode(x.code)));
@@ -166,6 +197,7 @@ function orderPadData() {
         changePct: live ? live.changePct : null,
         zonePx: it.zonePx, defense: it.defense,
         zoneDistPct: live && live.zoneDistPct != null ? live.zoneDistPct : it.zoneDistPct,
+        orderPx: orderPxOf({ zonePx: it.zonePx, price: live && live.price > 0 ? live.price : it.open }),
         bigDate: it.bigDate || null, __auction: true
       });
     }
@@ -249,8 +281,10 @@ function orderPadView() {
     const a = aucByCode.get(normCode(x.code));
     const def = Number(x.defense || x.bigLow || x.actionLow || 0) || null;
     if (a && a.status === 'cancel') return `开盘 ${n2(a.open)} 跌破防守价 ${n2(a.defense)} → 撤单不接`;
-    if (a && a.status === 'hit') return `开盘 ${n2(a.open)} 击穿 ${n2(a.zonePx)} → 按开盘价 ${n2(a.open)} 成交`;
-    return `回落触及 ${n2(x.zonePx)} 买入（大阳线最低 ${def != null ? n2(def) : '--'} +2%）${def != null ? `；开盘跌破 ${n2(def)} 撤单` : ''}`;
+    const op = x.orderPx != null ? Number(x.orderPx) : Number(x.zonePx);
+    if (a && a.status === 'hit') return `开盘 ${n2(a.open)} 击穿 ${n2(op)} → 按开盘价 ${n2(a.open)} 成交`;
+    const cut = x.orderPx != null && op < Number(x.zonePx) - 0.001 ? `（原击球区 ${n2(x.zonePx)}，现价更低已同步下调）` : '';
+    return `${x.stage === 'action' ? '出手池达标' : '临近击球区'} · 挂单 ${n2(op)} 买入${cut}${def != null ? `；开盘跌破防守 ${n2(def)} 撤单` : ''}`;
   };
   const sellDistPct = (x, line) => (line > 0 && x.marketPrice > 0 ? +(((x.marketPrice - line) / line) * 100).toFixed(2) : null);
   const sellReasonShort = (x, line, mode) => (line == null
@@ -273,11 +307,11 @@ function orderPadView() {
     });
   };
   const BUY_ORDER_COLS = {
-    name: (x) => x.name, price: (x) => x.price, zone: (x) => x.zonePx, dist: (x) => x.zoneDistPct,
+    name: (x) => x.name, price: (x) => x.price, zone: (x) => (x.orderPx != null ? x.orderPx : x.zonePx), dist: (x) => x.zoneDistPct,
     reason: (x) => buyReasonShort(x),
     auc: (x) => { const a = aucByCode.get(normCode(x.code)); return a ? a.open : null; },
     defense: (x) => Number(x.defense || x.bigLow || x.actionLow || 0) || null,
-    shares: (x) => Math.max(100, Math.floor(10000 / (x.zonePx || 1) / 100) * 100)
+    shares: (x) => Math.max(100, Math.floor(10000 / ((x.orderPx || x.zonePx) || 1) / 100) * 100)
   };
   const SELL_ORDER_COLS = {
     name: (x) => x.x.name, price: (x) => x.x.marketPrice,
@@ -298,14 +332,14 @@ function orderPadView() {
     return `<th data-os="${side}:${key}" title="点击排序，再点切换升/降序">${label}<i class="si${on ? ' on' : ''}">${on ? (s.dir === 1 ? '▲' : '▼') : '↕'}</i></th>`;
   };
   const buyRows = buyShown.map((x) => `<tr class="clickable${aucRowCls(x)}" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(bigDateFor(x.code, x.bigDate) || '')}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-hover="${esc(buyHover(x))}" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}">
-      <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span>${boughtTag(x)}</td>
+      <td><b>${esc(x.name)}</b> <span style="color:#6f8199">${esc(String(x.code).toUpperCase())}</span>${x.stage === 'action' ? '<span class="tag rd">出手池</span>' : ''}${boughtTag(x)}</td>
       <td class="num ${cls(x.changePct)}">${n2(x.price)}</td>
-      <td class="num up">${n2(x.zonePx)}</td>
+      <td class="num up">${n2(x.orderPx != null ? x.orderPx : x.zonePx)}</td>
       <td class="num">${x.zoneDistPct != null ? `${n2(x.zoneDistPct)}%` : '--'}</td>
       <td class="og-reason"><div class="reason-mini buy">${buyReasonShort(x)}</div></td>
       ${aucCell(x)}
       <td class="num">${n2(x.defense || x.bigLow || x.actionLow || x.zonePx)}</td>
-      <td class="num">${Math.max(100, Math.floor(10000 / (x.zonePx || 1) / 100) * 100)}</td>
+      <td class="num">${Math.max(100, Math.floor(10000 / ((x.orderPx || x.zonePx) || 1) / 100) * 100)}</td>
     </tr>`).join('');
   const sellRows = sellShown.map(({ x, line, mode, strategyName }) => {
     const d = sellDistPct(x, line);
@@ -332,7 +366,7 @@ function orderPadView() {
       <span class="chip ${liveNow ? 'ok' : ''}"><i class="dot ${liveNow ? 'live-dot' : ''}"></i>盘中 1 分钟刷新${lastScan ? ` · 更新 ${esc(bjHm(lastScan))}` : ''}</span></div>
     <div class="grid g2" style="padding:0 12px 12px">
       <div class="order-pane">
-        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 距挂单价（击球区）≤3% 的观察池标的（默认按距离由近到远，最多 25 只；点击表头可排序）${aucNote}</div>
+        <div class="card-s" style="margin:0 0 8px"><b style="color:#22d3ee">买入挂单</b> · 观察池距击球区 ≤3% 与出手池达标标的（全量列出，默认按距离由近到远；现价低于挂单价时挂单价同步下调为现价；点击表头可排序）${aucNote}</div>
         ${buyList.length ? `<div class="st-table-wrap"><table class="st-table"><thead><tr>${oh('buy', 'name', '标的')}${oh('buy', 'price', '当前最新价')}${oh('buy', 'zone', '挂单价（击球区）')}${oh('buy', 'dist', '距离')}${oh('buy', 'reason', '挂单理由')}${oh('buy', 'auc', '9:25 竞价')}${oh('buy', 'defense', '防守价')}${oh('buy', 'shares', '建议股数')}</tr></thead><tbody>${buyRows}</tbody></table></div>${orderPager(buyP, buyList.length)}`
           : '<div class="empty">今日暂无距击球区 ≤3% 的标的，无需挂买入单</div>'}
       </div>
@@ -3889,13 +3923,6 @@ function initIcons() {
   if (pc && !pc.querySelector('svg')) pc.insertAdjacentHTML('afterbegin', icon('activity'));
 }
 
-renderNav();
-initIcons();
-render();
-loadPulse();
-setInterval(loadPulse, 10000);
-loadAll();
-
 /* ================= 实盘记录（手工账本 + 周期复盘） ================= */
 const LIVE_PERIODS = [['day', '每日复盘'], ['week', '每周复盘'], ['month', '每月复盘']];
 const money = (v) => `¥${Math.round(Number(v) || 0).toLocaleString('zh-CN')}`;
@@ -3979,13 +4006,17 @@ const LIVE_OP_STATUS = {
   triggered: { text: '已触发·立即执行', cls: 'rd', act: true },
   cancel: { text: '撤单不接', cls: '', act: false }
 };
-let liveOpsMeta = { cap: 0, omitted: 0, sellMissing: 0 };
+let liveOpsMeta = { sellMissing: 0, posFull: false };
+// 未成交原因（下拉标记，不写实盘账本）：确认记录值统一为 { at, label }
+const LIVE_OP_SKIP = ['仓位已满，未能成交', '其它原因未成交'];
+const liveOpDoneInfo = (v) => (!v ? null : (typeof v === 'string' ? { at: v, label: '' } : v));
 
 // 今日操作提示：9:25 竞价后才生成
-//   买入：出手池达标（今日信号，已成交的不再提醒）→ 挂单待成交；接近击球区 → 预备挂单；总量不超过实盘剩余可开仓数
+//   买入：出手池达标 + 接近击球区的观察池，满足条件的全部列出（不按仓位数量截断）；
+//        实盘持仓已满（LIVE_MAX_POS）时不再给出任何买入挂单提醒，只保留持仓卖出提醒
 //   卖出：只针对实盘账本已持有标的（止损价优先，否则参考同标的战法卖出线）
 function liveOpsItems() {
-  liveOpsMeta = { cap: 0, omitted: 0, sellMissing: 0 };
+  liveOpsMeta = { sellMissing: 0, posFull: false };
   const ph = livePhase();
   if (ph === 'weekend' || ph === 'pre') return [];
   const dl = S.sanyinDayLimit || {};
@@ -4002,12 +4033,12 @@ function liveOpsItems() {
   const auc = S.sanyinAuction && S.sanyinAuction.date === today ? S.sanyinAuction : null;
   const aucByCode = new Map(((auc && auc.items) || []).map((it) => [normCode(it.code), it]));
   const greenBlock = !!(dl.greenDay);
-  let used = 0; // 已占用的实盘可开仓数
-  let omitted = 0;
+  // 仓位已满 → 不再展示待挂买入提醒（下一次刷新自动生效，无需手工逐条处理）
+  const posFull = cap.known && cap.openCount >= LIVE_MAX_POS;
   const suggestShares = (px) => Math.max(100, Math.floor(LIVE_BUDGET / (Number(px) || 1) / 100) * 100);
 
   // ① 买入：出手池达标 → 挂单待成交（已成交/撤单/已持仓的不再提醒）
-  const actionPool = (S.signals || []).filter((x) => {
+  const actionPool = (posFull ? [] : (S.signals || [])).filter((x) => {
     if (x.stage !== 'action') return false;
     if (x.execState === 'bought') return false; // 已成交 → 不提醒
     if (x.strategyId === 'sanyin') {
@@ -4023,15 +4054,18 @@ function liveOpsItems() {
 
   for (const x of actionPool) {
     const c = normCode(x.code);
-    const px = signalTriggerPx(x);
+    const zone = signalTriggerPx(x);
     const a = aucByCode.get(c);
     const curP = Number(x.price) > 0 ? Number(x.price) : null;
-    const dist = x.zoneDistPct != null ? Number(x.zoneDistPct)
-      : (curP != null ? +(((curP - px) / px) * 100).toFixed(2) : null);
+    // 挂单价同步：现价已低于击球区（仍在需求区内）→ 挂单价下调为现价，避免高价委托
+    const px = buyOrderPx(zone, curP);
+    const lowered = px < zone - 0.001;
+    const dist = curP != null && zone > 0 ? +(((curP - zone) / zone) * 100).toFixed(2)
+      : (x.zoneDistPct != null ? Number(x.zoneDistPct) : null);
     const base = {
       code: x.code, name: x.name,
       strategyName: x.strategyName || '涨停回调战法',
-      price: px, defense: Number(x.defense) || null,
+      price: px, zone, defense: Number(x.defense) || null,
       bigDate: x.bigDate || null,
       theme: typeof x.isMainTheme === 'boolean' ? x.isMainTheme : null,
       dist, shares: suggestShares(px), cur: curP
@@ -4045,13 +4079,12 @@ function liveOpsItems() {
       });
       continue;
     }
-    if (!doneToday[key] && curP != null && px > 0 && curP < px - 0.001) continue; // 未实操且股价已跌破击球区 → 移出
-    if (used >= cap.cap) { omitted++; continue; } // 实盘仓位/资金不足 → 不提醒
-    used++;
+    if (!doneToday[key] && !inDemandZone(curP, zone)) continue; // 未实操且现价已跌出需求区 → 移出
     const isSanyin = x.strategyId === 'sanyin';
     let note = `${buyCondName(x)}${isSanyin
       ? ` · 回落触及 ${n2(px)} 即成交，防守 ${n2(x.defense)}（跌破撤单）`
       : ' · 结构条件已成立，按现价买入'}`;
+    if (lowered) note += ` · 原挂单 ${n2(zone)} 高于现价 ${n2(curP)}，已同步下调为 ${n2(px)}`;
     if (a) note += ` · 9:25 开盘 ${n2(a.open)} 仍在上方，挂单有效`;
     if (x.execState === 'unfilled') note += ` · 模拟未成交：${x.execReason || '仓位/资金约束'}`;
     if (x.dayRank) note += ` · 今日第 ${x.dayRank}/${x.dayTotal || x.dayRank} 笔`;
@@ -4064,8 +4097,9 @@ function liveOpsItems() {
   // ② 买入预备：挂单提醒同一数据源（观察池距击球区 ≤3%），竞价已成交/撤单的不再提醒
   const pad = orderPadData();
   const actionCodes = new Set(out.filter((it) => it.side === 'B').map((it) => normCode(it.code)));
-  const prepPool = pad.buyList.filter((x) => {
+  const prepPool = (posFull ? [] : pad.buyList).filter((x) => {
     const c = normCode(x.code);
+    if (x.stage === 'action') return false; // 出手池达标标的归入 ①，避免重复
     if (actionCodes.has(c) || greenBlock) return false;
     if (liveOpenCodes.has(c) || boughtToday.has(c)) return false;
     const a = pad.aucByCode.get(c);
@@ -4073,25 +4107,24 @@ function liveOpsItems() {
     return true;
   });
   for (const x of prepPool) {
-    if (used >= cap.cap) { omitted++; continue; }
     const c = normCode(x.code);
     const sig = sigByCode.get(c) || {};
-    const zp = Number(x.zonePx);
+    const zone = Number(x.zonePx);
     const key = `B|prep|${c}`;
     const curP = Number(x.price) > 0 ? Number(x.price) : null;
-    if (!doneToday[key] && curP != null && zp > 0 && curP < zp - 0.001) continue; // 未实操且股价已跌破击球区 → 移出
-    used++;
+    if (!doneToday[key] && !inDemandZone(curP, zone)) continue; // 未实操且现价已跌出需求区 → 移出
+    const px = x.orderPx != null ? Number(x.orderPx) : buyOrderPx(zone, curP);
     out.push({
       key,
       side: 'B', group: 'buy-watch', code: x.code, name: x.name,
       strategyName: x.strategyName || '涨停回调战法',
-      price: zp, defense: Number(x.defense) || null, status: 'prep',
+      price: px, zone, defense: Number(x.defense) || null, status: 'prep',
       bigDate: x.bigDate || sig.bigDate || null,
       theme: typeof x.isMainTheme === 'boolean' ? x.isMainTheme
         : (typeof sig.isMainTheme === 'boolean' ? sig.isMainTheme : null),
       dist: x.zoneDistPct != null ? Number(x.zoneDistPct) : null,
-      shares: suggestShares(zp), cur: curP,
-      note: `现价 ${n2(x.price)}，距击球区 ${n2(x.zoneDistPct)}% → 提前挂条件单，回落触及即买入，防守 ${n2(x.defense)}`
+      shares: suggestShares(px), cur: curP,
+      note: `现价 ${n2(x.price)}，距击球区 ${n2(x.zoneDistPct)}% → 提前挂条件单 ${n2(px)} 买入，回落触及即成交，防守 ${n2(x.defense)}`
     });
   }
 
@@ -4127,7 +4160,7 @@ function liveOpsItems() {
         : `实盘持仓 · ${label} · 现价 ${px != null ? n2(px) : '--'}，距卖出线 ${px != null && line > 0 ? `${n2(((px - line) / line) * 100)}%` : '--'}，跌破即挂单卖出`
     });
   }
-  liveOpsMeta = { cap: cap.cap, omitted, sellMissing };
+  liveOpsMeta = { sellMissing, posFull };
   const order = { triggered: 0, ready: 1, prep: 2, holding: 3, cancel: 4 };
   return out.sort((a, b) => (order[a.status] - order[b.status]));
 }
@@ -4181,7 +4214,8 @@ function liveOpsView() {
   const shown = list.slice((page - 1) * pageSize, page * pageSize);
   const rows = shown.map((it) => {
     const st = LIVE_OP_STATUS[it.status];
-    const done = !!doneMap[it.key];
+    const doneInfo = liveOpDoneInfo(doneMap[it.key]);
+    const done = !!doneInfo;
     const sideTxt = it.side === 'B' ? '买入' : '卖出';
     const isHot = it.status === 'triggered' || it.status === 'ready';
     const rowCls = st.act && !done ? `pending${isHot ? '' : ' cool'}` : 'settled';
@@ -4197,8 +4231,8 @@ function liveOpsView() {
       <td class="num">${it.shares ? it.shares : '--'}</td>
       <td>${themeTxt}</td>
       <td>${st.act
-        ? (done ? '<span class="live-op-done">已完成处理</span>'
-          : `<button class="btn sm primary live-op-btn" data-live-op-done="${esc(it.key)}">确认已完成操作</button>`)
+        ? (doneInfo ? `<span class="live-op-done">${esc(doneInfo.label || '已完成处理')}</span>`
+          : `<span class="live-op-acts"><button class="btn sm primary live-op-btn" data-live-op-done="${esc(it.key)}">确认已完成操作</button><select class="trade-sel live-op-skip" data-live-op-skip="${esc(it.key)}" aria-label="未成交原因"><option value="">未成交原因…</option>${LIVE_OP_SKIP.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></span>`)
         : '<span style="color:#5b7194">--</span>'}</td>
     </tr>`;
   }).join('');
@@ -4221,7 +4255,7 @@ function liveOpsView() {
       ${lh('status', '状态/操作')}
     </tr></thead><tbody>${rows}</tbody></table></div>${pager}`;
   const metaTxt = cap.known
-    ? `实盘持仓 ${cap.openCount}/${LIVE_MAX_POS} 只 · 可用资金 ${money(cap.cash)} · 剩余可开仓 ${cap.cap} 只${liveOpsMeta.omitted ? `（另有 ${liveOpsMeta.omitted} 只达标/预备标的因仓位不足未列出）` : ''}${liveOpsMeta.sellMissing ? ` · ${liveOpsMeta.sellMissing} 只实盘持仓未设止损价` : ''}`
+    ? `实盘持仓 ${cap.openCount}/${LIVE_MAX_POS} 只 · 可用资金 ${money(cap.cash)}${liveOpsMeta.posFull ? ' · 仓位已满，暂不提示买入挂单' : ` · 买入挂单按观察池/出手池全量列出（不按仓位数量截断）`}${liveOpsMeta.sellMissing ? ` · ${liveOpsMeta.sellMissing} 只实盘持仓未设止损价` : ''}`
     : '实盘账本加载中';
   const ready = ph === 'trade' || ph === 'after';
   let body;
@@ -4229,13 +4263,15 @@ function liveOpsView() {
   else if (ph === 'weekend') body = '<div class="empty">今日休市，无操作提示</div>';
   else if (items.length) body = table;
   else body = `<div class="empty">${strat === 'all'
-    ? (dlGreenBlock() ? '今日大盘绿盘不开新仓：无买入挂单需求，仅需盯实盘持仓卖出条件单' : '当前无出手池达标/接近击球区标的，实盘也无持仓卖出线')
+    ? (liveOpsMeta.posFull ? '实盘持仓已满：不再提示买入挂单，仅需盯持仓卖出条件单；有持仓卖出后仓位空出，下一次刷新自动恢复买入提示'
+      : dlGreenBlock() ? '今日大盘绿盘不开新仓：无买入挂单需求，仅需盯实盘持仓卖出条件单'
+        : '当前无出手池达标/接近击球区标的，实盘也无持仓卖出线')
     : '当前战法筛选下暂无操作提示'}</div>`;
   return `<div class="card mt live-ops" id="liveOpsCard">
     <div class="card-h">
       <div><div class="card-t">今日操作提示 ${ready ? `<span class="tag ${hot ? 'rd' : pending ? 'am' : 'gn'}">${pending ? `待处理 ${pending}` : (items.length ? '全部已处理' : '暂无提示')}</span>` : ''}
         ${ready && pending ? `<span class="live-cd">已触发 ${cnt(items, 'triggered')} · 待挂单 ${cnt(items, 'ready')} · 预备 ${cnt(items, 'prep')} · 挂单中 ${cnt(items, 'holding')}</span>` : ''}</div>
-        <div class="card-s">${esc(metaTxt)}。买入＝出手池达标/接近击球区（与挂单提醒同源），卖出＝仅实盘持仓；点击表头可排序；确认完成后自动写入下方实盘账本。9:25 竞价后立即刷新、盘中每分钟刷新${liveOpsAt ? ` · 更新 ${esc(bjHm(liveOpsAt))}` : ''}</div></div>
+        <div class="card-s">${esc(metaTxt)}。买入＝出手池达标/接近击球区（与挂单提醒同源，现价低于挂单价时挂单价同步下调为现价），卖出＝仅实盘持仓；点击表头可排序；确认完成后自动写入下方实盘账本，未成交可用右侧下拉标记。9:25 竞价后立即刷新、盘中每分钟刷新${liveOpsAt ? ` · 更新 ${esc(bjHm(liveOpsAt))}` : ''}</div></div>
       <select class="trade-sel" data-live-ops-strategy aria-label="按战法筛选">
         <option value="all"${strat === 'all' ? ' selected' : ''}>全部战法</option>
         ${names.map((n) => `<option value="${esc(n)}"${strat === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}
@@ -4666,7 +4702,7 @@ async function confirmLiveOp(key) {
   const store = readStore(LIVE_OPS_DONE_KEY, {});
   const day = bjToday();
   if (!store[day]) store[day] = {};
-  store[day][key] = new Date().toISOString();
+  store[day][key] = { at: new Date().toISOString(), label: '' };
   writeStore(LIVE_OPS_DONE_KEY, store);
   if (!item) { render(); return; }
   const open = (S.live && S.live.open) || [];
@@ -4704,6 +4740,17 @@ async function confirmLiveOp(key) {
     return;
   }
   render();
+}
+
+// 未成交标记：下拉选择原因 → 当日不再提示该条，但不写入实盘账本
+function markLiveOpSkipped(key, label) {
+  const store = readStore(LIVE_OPS_DONE_KEY, {});
+  const day = bjToday();
+  if (!store[day]) store[day] = {};
+  store[day][key] = { at: new Date().toISOString(), label };
+  writeStore(LIVE_OPS_DONE_KEY, store);
+  render();
+  toast(`已标记未成交：${label}`);
 }
 
 // —— 盘中实时刷新出手指导 / 操作提示：9:25 竞价后立即刷新一次，盘中每 1 分钟刷新 ——
@@ -4801,6 +4848,13 @@ document.addEventListener('change', async (e) => {
     render();
     return;
   }
+  const opSkip = e.target.closest('[data-live-op-skip]');
+  if (opSkip) {
+    const label = opSkip.value;
+    if (!label) return;
+    markLiveOpSkipped(opSkip.dataset.liveOpSkip, label);
+    return;
+  }
   const draftSel = e.target.closest('select[data-live-draft]');
   if (draftSel) {
     if (!S.liveDraft) S.liveDraft = {};
@@ -4884,3 +4938,11 @@ document.addEventListener('click', async (e) => {
   const del = e.target.closest('[data-live-del]');
   if (del) await deleteLive(del.dataset.liveDel);
 });
+
+/* ================= 启动（放在文件末尾：确保所有 const/let 已初始化，避免渲染时命中暂时性死区） ================= */
+renderNav();
+initIcons();
+render();
+loadPulse();
+setInterval(loadPulse, 10000);
+loadAll();
