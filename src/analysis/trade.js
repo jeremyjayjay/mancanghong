@@ -123,6 +123,8 @@ function deferredFillPrice(rows, k) {
 // 当日最高价要临近收盘才能确认，盘中不得提前用作理论浮盈基准
 function checkExitDay(rows, k, tr, R, histHigh) {
   const day = rows[k];
+  // 盘中当日K线尚未收定：不做卖出判定，避免价格来回波动导致「已平仓 ↔ 持仓」反复变化
+  if (R.intradayDate && day.date === R.intradayDate) return null;
   const cands = [];
   // ① 破位止损：盘中最低价跌破买入日最低价
   //    日K没有分时，无法确认 10:00 那一刻——用「当日收盘是否收回」近似：
@@ -447,7 +449,8 @@ function simulateByEngine(rows, R, meta, detect, buyPriceFn, exitFn) {
       }
       let reason;
       if (exitFn) { // 自定义退出策略（连续跌停：次日必卖，不参与浮盈止盈体系）
-        const hit = exitFn(rows, u, tr, R);
+        const intradaySkip = R.intradayDate && rows[u].date === R.intradayDate; // 盘中当日未收定：延后判定
+        const hit = intradaySkip ? null : exitFn(rows, u, tr, R);
         if (hit) { tr.exitPrice = +hit.price.toFixed(2); reason = hit.exit; } else reason = null;
       } else {
         reason = checkExitDay(rows, u, tr, R, histHigh);

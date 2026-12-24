@@ -3826,6 +3826,11 @@ setInterval(async () => {
         S.strategies = strat.items || [];
         S.signalsUpdatedAt = sig.scannedAt;
         if (S.view === 'strategy' || S.view === 'overview') render();
+        // 模拟交易页：新扫描后同步账户数据（限频 2 分钟，避免反复拉大体积明细）
+        if (S.view === 'trades' && Date.now() - (S.tradesSyncedAt || 0) > 120000) {
+          S.tradesSyncedAt = Date.now();
+          api('/api/trades').then((t) => { S.trades = t; render(); }).catch(() => {});
+        }
       }
     }
     if (changed && !S.loading) await loadAll(true);

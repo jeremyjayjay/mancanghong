@@ -159,6 +159,8 @@ function simulateYaogu(rows, params, meta, R = {}) {
     let histHigh = null; // 已收盘K线的区间最高价（收盘价高于成本的那些K线，不含当日）
     for (let u = i + 1; u < n; u++) {
       const day = rows[u];
+      // 盘中当日K线尚未收定：不做卖出判定，避免价格来回波动导致「已平仓 ↔ 持仓」反复变化
+      if (R.intradayDate && day.date === R.intradayDate) break;
       // ① 破首板：收盘跌破首板最低价 → 结构作废，按收盘价止损
       if (day.close < sig.bigLow) {
         exitIdx = u;
