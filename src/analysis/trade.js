@@ -123,8 +123,6 @@ function deferredFillPrice(rows, k) {
 // 当日最高价要临近收盘才能确认，盘中不得提前用作理论浮盈基准
 function checkExitDay(rows, k, tr, R, histHigh) {
   const day = rows[k];
-  // 盘中当日K线尚未收定：不做卖出判定，避免价格来回波动导致「已平仓 ↔ 持仓」反复变化
-  if (R.intradayDate && day.date === R.intradayDate) return null;
   const cands = [];
   // ① 破位止损：盘中最低价跌破买入日最低价
   //    日K没有分时，无法确认 10:00 那一刻——用「当日收盘是否收回」近似：
@@ -397,6 +395,24 @@ function simulateTrades(rows, p, R, meta) {
   return { trades, skippedHigh };
 }
 
+// 盘中锁定已触发的卖出：同一交易日内，一旦回放判定卖出，就按该价格平仓并在当日不再回退
+// （当日K线未收定，价格波动会让卖出条件时成立时不成立，导致「已平仓 ↔ 持仓」反复变化）
+function forceCloseTrade(tr, price, date, exit) {
+  if (!tr || tr.sellDate) return tr;
+  const px = +(Number(price) > 0 ? Number(price) : tr.buyPrice).toFixed(2);
+  tr.status = 'closed';
+  tr.sellDate = date;
+  tr.sellPrice = px;
+  tr.exit = exit || 'trailStop';
+  tr.deferredFrom = null;
+  tr.sellReason = `盘中已触发${EXIT_TEXT[tr.exit] || tr.exit}，按 ${px} 成交（当日已锁定，收盘前不再回退）`;
+  const proceeds = feeRound(sellProceeds(tr.shares, px));
+  const costAmt = feeRound(buyCost(tr.shares, tr.buyPrice));
+  tr.pnl = +(proceeds - costAmt).toFixed(2);
+  tr.pnlPct = +((proceeds / costAmt - 1) * 100).toFixed(2);
+  return tr;
+}
+
 // 通用回放：逐个交易日调用 detect(rows, i) 判断是否出手（返回 null = 不买）
 // detect 返回 { reason, defend?, bigDate? } 表示在 rows[i] 买入；buyPriceFn 可指定买入价（默认收盘价）
 // exitFn 可选：自定义退出策略（返回 { exit, price } 或 null），提供时替代通用的条件止盈止损
@@ -449,8 +465,7 @@ function simulateByEngine(rows, R, meta, detect, buyPriceFn, exitFn) {
       }
       let reason;
       if (exitFn) { // 自定义退出策略（连续跌停：次日必卖，不参与浮盈止盈体系）
-        const intradaySkip = R.intradayDate && rows[u].date === R.intradayDate; // 盘中当日未收定：延后判定
-        const hit = intradaySkip ? null : exitFn(rows, u, tr, R);
+        const hit = exitFn(rows, u, tr, R);
         if (hit) { tr.exitPrice = +hit.price.toFixed(2); reason = hit.exit; } else reason = null;
       } else {
         reason = checkExitDay(rows, u, tr, R, histHigh);
@@ -745,4 +760,4 @@ function simulateAccount(plans, opts = {}) {
   };
 }
 
-module.exports = { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, checkExitDay, exitDetail, exitNextDay, signalGrade, trailPctFor, buyFee, sellFee, buyCost, sellProceeds };
+module.exports = { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, checkExitDay, exitDetail, exitNextDay, signalGrade, trailPctFor, buyFee, sellFee, buyCost, sellProceeds, forceCloseTrade };
