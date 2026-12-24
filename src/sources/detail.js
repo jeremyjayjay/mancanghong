@@ -54,12 +54,29 @@ const isoDate = (raw) => {
 // 北京时间今天（YYYY-MM-DD）
 const bjToday = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 
+// 行情快照所属交易日（YYYY-MM-DD）：优先 ts（YYYYMMDDHHmmss），其次 quoteDate
+//   不能直接用系统当天：非交易日 / 盘前 / 数据源滞后时，行情快照仍是上一交易日的收盘数据
+const quoteTradeDate = (q) => (q ? isoDate(q.ts) || isoDate(q.quoteDate) : '');
+
+// 按日期去重（同一日期保留最后一条），避免数据源返回重复 bar
+function dedupeByDate(rows) {
+  const map = new Map();
+  for (const r of rows || []) {
+    if (r && r.date) map.set(String(r.date), r);
+  }
+  return [...map.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
 // 日 K 实时兜底：用实时行情合成/覆盖当日 bar，保证 K 线最后一根始终反映盘中最新价
 //   腾讯/新浪日 K 盘中通常已含当日，但接口偶尔延迟或停留在昨收——quote 每次实时拉取，最可靠
 //   停牌（无成交）或未开盘（无开盘价）时不合成
+//   日期以行情快照自身的交易日为准（quote.ts / quoteDate）：若行情仍停留在上一交易日收盘，
+//   按系统当天追加会造出一根与上一根数据完全重复的「幽灵 bar」，该根「昨收 = 自身收盘」，
+//   十字光标涨跌幅 / 涨跌额恒为 +0.00%，与右上角现价涨跌幅口径冲突
 function mergeLiveBar(q, rows) {
   if (!q || !(q.price > 0) || !(q.open > 0) || !(q.volume > 0)) return rows;
-  const today = bjToday();
+  const today = quoteTradeDate(q);
+  if (!today) return rows;
   const bar = {
     date: today,
     open: q.open,
@@ -73,6 +90,7 @@ function mergeLiveBar(q, rows) {
   if (last.date === today) {
     return [...rows.slice(0, -1), { ...bar, open: last.open > 0 ? last.open : bar.open }];
   }
+  if (last.date > today) return rows; // 行情滞后于日K：保留日K原样，不再追加重复 bar
   return [...rows, bar]; // 接口延迟缺当日 → 追加
 }
 
@@ -134,15 +152,17 @@ async function stockDetail(code) {
     fetchBoards(code).catch(() => null)
   ]);
   const q = quoteMap.get(code) || null;
+  // 日/周/月 K 先按日期去重，避免重复 bar 造成「昨收取到自身收盘」
+  const dayRows = dedupeByDate(day);
   const data = {
     code,
     quote: q,
     minute: minute ? { ...minute, prevClose: (q && q.prevClose) || minute.prevClose || null } : null,
-    day: mergeLiveBar(q, day.slice(-400)),
-    week: week.slice(-260),
-    month: month.slice(-130),
+    day: mergeLiveBar(q, dayRows.slice(-400)),
+    week: dedupeByDate(week).slice(-260),
+    month: dedupeByDate(month).slice(-130),
     boardInfo,
-    risk: riskProfile(q ? q.name : '', q, day),
+    risk: riskProfile(q ? q.name : '', q, dayRows.slice(-400)),
     fetchedAt: new Date().toISOString()
   };
   cache.set(code, { at: Date.now(), data });

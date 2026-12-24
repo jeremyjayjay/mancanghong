@@ -854,6 +854,21 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .order-pane .order-pager button{border:1px solid var(--line2);background:#0c1524;color:#a8b9d0;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}
 .order-pane .order-pager button:hover:not(:disabled){background:#152136;color:#e6edf7}
 .order-pane .order-pager button:disabled{opacity:.4;cursor:not-allowed}
+/* —— 挂单提醒：战法筛选 + 标的格信号点（辅助标识收拢到右上角，悬停看完整提示） —— */
+.order-pad-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.order-pad-h .trade-sel{padding:4px 9px;font-size:12.5px;color:#d7e2ef;background:#0a1421;border:1px solid #1e2b40;border-radius:8px;outline:none;cursor:pointer}
+.order-pad-h .trade-sel:hover{border-color:#2f4463}
+.st-table td.og-name{position:relative;padding-right:26px}
+.og-name-t{display:inline-flex;align-items:baseline;gap:5px}
+.og-name-t .og-code{color:#6f8199;font-size:12px}
+.og-sig{position:absolute;top:5px;right:6px;min-width:15px;height:15px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;line-height:1;font-weight:600;border-radius:8px;background:#16233a;color:#8fa3bd;border:1px solid #22334d;cursor:help;user-select:none}
+.og-sig.cy{color:#67e8f9;border-color:rgba(34,211,238,.35);background:rgba(34,211,238,.12)}
+.og-sig.gn{color:#4ade9f;border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.12)}
+.og-sig.am{color:#fbbf24;border-color:rgba(245,165,36,.4);background:rgba(245,165,36,.14)}
+.og-sig:hover,.og-sig:focus-visible{color:#f1f5f9;border-color:#4a648c;outline:none}
+.og-tip-card{position:fixed;z-index:9998;max-width:320px;background:#1b2a44;border:1px solid #4a648c;border-radius:10px;box-shadow:0 0 0 2px rgba(8,13,24,.92),0 14px 34px rgba(0,0,0,.7);padding:8px 10px;pointer-events:none}
+.og-tip-line{font-size:12px;line-height:1.65;color:#dbe4f0;white-space:normal}
+.og-tip-line + .og-tip-line{margin-top:4px;padding-top:4px;border-top:1px solid #2b3d5b}
 /* 说明折叠：长文案默认收起，点击展开 */
 .fold-note{margin-top:7px}
 .fold-note>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-size:12.5px;color:#8698b0;background:#0c1524;border:1px solid var(--line2);border-radius:6px;padding:2px 9px;transition:.15s}
@@ -1002,8 +1017,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .live-ops-tbl td.live-op-reason{white-space:normal;min-width:240px;max-width:440px;color:#9fb0c7;line-height:1.5}
 .live-op-done{font-size:12.5px;color:#4ade9f;white-space:nowrap}
 .live-op-btn{white-space:nowrap}
-.live-op-acts{display:inline-flex;flex-direction:column;gap:5px;align-items:flex-start}
-.live-op-skip{padding:3px 8px;font-size:12px;max-width:132px}
+.live-op-acts{display:inline-flex;align-items:center;gap:6px}
 /* 盈亏日历（模拟交易 / 实盘记录共用） */
 .pnl-cal .card-h{align-items:flex-start;gap:12px;flex-wrap:wrap}
 .pnl-cal-ctrl{display:flex;gap:8px;flex-wrap:wrap}
