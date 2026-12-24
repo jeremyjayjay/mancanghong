@@ -1911,7 +1911,7 @@ async function loadAll(silent) {
     S.dragonPool = dragon.pool || null;
     S.dragonTheme = dragon.theme || null;
     S.trades = trades || null;
-    if (live) S.live = live;
+    if (live) await syncLiveAccount(live);
     // 移动止盈线盘中上移检测（新高确认 → 止盈线抬高）→ 高亮卖出挂单行 + 弹窗 + 消息提醒
     syncTrailLine();
     S.alertNews = S.alertNews || (news && news.items) || [];
@@ -4543,13 +4543,52 @@ async function loadTradeAiReview() {
 
 async function liveReload() {
   try {
-    S.live = await liveReq('/api/live');
+    await syncLiveAccount(await liveReq('/api/live'));
   } catch (err) {
     toast(err.message);
     return;
   }
   if (S.liveTab === 'review') await loadReview(S.reviewPeriod, true);
   else render();
+}
+
+// —— 实盘账本本地备份：部署重启后服务端临时目录可能被清空，用浏览器备份自动恢复 ——
+const LIVE_BACKUP_KEY = 'qai_live_backup_v1';
+const LIVE_BACKUP_FIELDS = ['id', 'code', 'name', 'buyDate', 'buyPrice', 'shares', 'sellPrice', 'sellDate', 'planStop', 'planTarget', 'strategy', 'reason', 'note', 'lastPrice', 'lastPriceAt', 'createdAt'];
+function backupLive() {
+  const d = S.live;
+  if (!d) return;
+  const positions = [...(d.open || []), ...(d.closed || [])].map((p) => {
+    const out = {};
+    for (const k of LIVE_BACKUP_FIELDS) if (p[k] != null) out[k] = p[k];
+    return out;
+  });
+  if (!positions.length) return; // 空账本不覆盖已有备份
+  writeStore(LIVE_BACKUP_KEY, { at: new Date().toISOString(), account: d.account || null, positions });
+}
+// 服务端账本为空但本地有备份 → 自动回填（仅恢复，不新建）
+async function restoreLiveBackup() {
+  const b = readStore(LIVE_BACKUP_KEY, null);
+  if (!b || !Array.isArray(b.positions) || !b.positions.length) return false;
+  try {
+    await liveReq('/api/live/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account: b.account, positions: b.positions })
+    });
+    S.live = await liveReq('/api/live');
+    toast(`已从本地备份恢复实盘账本（${b.positions.length} 笔，备份于 ${String(b.at || '').slice(5, 16).replace('T', ' ')}）`);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+async function syncLiveAccount(data) {
+  S.live = data;
+  if (!data) return;
+  const count = ((data.open || []).length) + ((data.closed || []).length);
+  if (!count && await restoreLiveBackup()) return;
+  backupLive();
 }
 
 async function loadReview(period, silent) {
@@ -4676,7 +4715,7 @@ async function refreshLiveOps() {
     S.sanyinAuction = sig.auction || S.sanyinAuction;
     S.signalsUpdatedAt = sig.scannedAt || S.signalsUpdatedAt;
     if (trades) S.trades = trades;
-    if (live) S.live = live;
+    if (live) { S.live = live; backupLive(); }
     liveOpsAt = new Date().toISOString();
     const g = document.getElementById('liveGuideCard');
     if (!g) { render(); return; }

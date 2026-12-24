@@ -249,6 +249,14 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { error: err.message });
     }
   }
+  if (p === '/api/live/import' && req.method === 'POST') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, live.importDb(body));
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
   if (p === '/api/live/positions' && req.method === 'POST') {
     const body = await readBody(req);
     try {

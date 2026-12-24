@@ -306,6 +306,43 @@ function removePosition(id) {
   return gone;
 }
 
+// 整账本导入（用于浏览器本地备份恢复：部署重启后服务端临时目录可能被清空）
+function importDb(payload) {
+  const db = DEFAULT_DB();
+  const acc = payload && payload.account;
+  if (acc) {
+    if (acc.initialCapital != null && Number.isFinite(Number(acc.initialCapital))) db.account.initialCapital = Number(acc.initialCapital);
+    if (acc.note != null) db.account.note = String(acc.note).slice(0, 200);
+    if (acc.openedAt && /^\d{4}-\d{2}-\d{2}$/.test(String(acc.openedAt))) db.account.openedAt = String(acc.openedAt);
+  }
+  const list = Array.isArray(payload && payload.positions) ? payload.positions : [];
+  db.positions = list.map((p) => {
+    const data = cleanPayload(p || {});
+    if (!data.code || !data.buyDate || !(data.buyPrice > 0) || !(data.shares > 0)) return null;
+    const item = {
+      id: p.id && /^lt_[a-z0-9]+$/.test(String(p.id)) ? String(p.id) : `lt_${crypto.randomBytes(6).toString('hex')}`,
+      code: data.code,
+      name: data.name || '',
+      buyDate: data.buyDate,
+      buyPrice: data.buyPrice,
+      shares: data.shares,
+      sellPrice: data.sellPrice != null ? data.sellPrice : null,
+      sellDate: data.sellPrice != null ? (data.sellDate || bjToday()) : null,
+      planStop: data.planStop != null ? data.planStop : null,
+      planTarget: data.planTarget != null ? data.planTarget : null,
+      strategy: data.strategy || '',
+      reason: data.reason || '',
+      note: data.note || '',
+      lastPrice: num(p.lastPrice) || data.buyPrice,
+      lastPriceAt: p.lastPriceAt || null,
+      createdAt: p.createdAt || new Date().toISOString()
+    };
+    return item;
+  }).filter(Boolean);
+  save(db);
+  return { account: db.account, positions: db.positions };
+}
+
 function updateAccount(body) {
   const db = load();
   if (body.initialCapital != null) {
@@ -589,6 +626,7 @@ module.exports = {
   addPosition,
   updatePosition,
   removePosition,
+  importDb,
   updateAccount,
   review,
   aiReview,
