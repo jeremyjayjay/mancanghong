@@ -123,6 +123,10 @@ function deferredFillPrice(rows, k) {
 // 当日最高价要临近收盘才能确认，盘中不得提前用作理论浮盈基准
 function checkExitDay(rows, k, tr, R, histHigh) {
   const day = rows[k];
+  // 盘中跳过「当天」的卖出判定：本引擎的全部卖出条件都以收盘价确认（冲高回落/线下收阴/破位未收复/
+  // 10日线/时间止损）。用未收定的当日K线提前判定，会随盘中价格来回翻转（已平仓又变回持仓），
+  // 因此当天未收盘时只更新止盈线、不产生卖出结论，收盘后K线定型再确认。
+  if (R.skipSellDate && day.date === R.skipSellDate) return null;
   const cands = [];
   // ① 破位止损：盘中最低价跌破买入日最低价
   //    日K没有分时，无法确认 10:00 那一刻——用「当日收盘是否收回」近似：
@@ -393,24 +397,6 @@ function simulateTrades(rows, p, R, meta) {
     }
   }
   return { trades, skippedHigh };
-}
-
-// 盘中锁定已触发的卖出：同一交易日内，一旦回放判定卖出，就按该价格平仓并在当日不再回退
-// （当日K线未收定，价格波动会让卖出条件时成立时不成立，导致「已平仓 ↔ 持仓」反复变化）
-function forceCloseTrade(tr, price, date, exit) {
-  if (!tr || tr.sellDate) return tr;
-  const px = +(Number(price) > 0 ? Number(price) : tr.buyPrice).toFixed(2);
-  tr.status = 'closed';
-  tr.sellDate = date;
-  tr.sellPrice = px;
-  tr.exit = exit || 'trailStop';
-  tr.deferredFrom = null;
-  tr.sellReason = `盘中已触发${EXIT_TEXT[tr.exit] || tr.exit}，按 ${px} 成交（当日已锁定，收盘前不再回退）`;
-  const proceeds = feeRound(sellProceeds(tr.shares, px));
-  const costAmt = feeRound(buyCost(tr.shares, tr.buyPrice));
-  tr.pnl = +(proceeds - costAmt).toFixed(2);
-  tr.pnlPct = +((proceeds / costAmt - 1) * 100).toFixed(2);
-  return tr;
 }
 
 // 通用回放：逐个交易日调用 detect(rows, i) 判断是否出手（返回 null = 不买）
@@ -760,4 +746,4 @@ function simulateAccount(plans, opts = {}) {
   };
 }
 
-module.exports = { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, checkExitDay, exitDetail, exitNextDay, signalGrade, trailPctFor, buyFee, sellFee, buyCost, sellProceeds, forceCloseTrade };
+module.exports = { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, checkExitDay, exitDetail, exitNextDay, signalGrade, trailPctFor, buyFee, sellFee, buyCost, sellProceeds };

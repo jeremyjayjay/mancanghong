@@ -12,7 +12,7 @@ const { fetchPolicy, fetchEastmoneyNews, fetchEastmoneyHotNews, fetchSinaNews } 
 const { analyzeNews } = require('./analysis/news');
 const { runStrategies, buildStrategyState, nshape, limitdown } = require('./analysis/strategies');
 const { sanpo, recentBigBar, backtestWinrate } = require('./analysis/sanyin');
-const { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, exitNextDay, signalGrade, trailPctFor, forceCloseTrade } = require('./analysis/trade');
+const { TRADE_RULES, EXIT_TEXT, simulateTrades, simulateByEngine, simulateAccount, summarize, applyDailyLimit, exitNextDay, signalGrade, trailPctFor } = require('./analysis/trade');
 const { dragonWeak, peakBoards } = require('./analysis/dragonweak');
 const { scanYaogu, simulateYaogu, YAOGU_DEFAULTS } = require('./analysis/yaogu');
 const { mainBoardCodes, ensureKlines, breadthSeries } = require('./sources/board');
@@ -1237,6 +1237,10 @@ function minusMonths(dateStr, months) {
 
 function publishSanyin() {
   // 短线抓妖：当日出现「启动涨停」→ 今日出手（尾盘 14:45 确认封板后按收盘价买入，仅当日有效）
+  // 盘中回放口径：日K的全部卖出条件都以「收盘价」确认（冲高回落/线下收阴/破位未收复/10日线/时间止损），
+  // 若用未收盘的当日K线提前判定，价格来回波动会让同一标的「已平仓↔持仓」反复翻转，
+  // 故盘中一律跳过「当天」的卖出判定，收盘后K线定型再确认（skipSellDate 由 checkExitDay 识别）
+  const REPLAY_RULES = { ...TRADE_RULES, skipSellDate: marketPhase().open ? bjDateStr() : null };
   const yp = yaoguParams();
   const yaoguSignals = [];
   for (const [code, rows] of sanyin.klines.entries()) {
@@ -1292,7 +1296,7 @@ function publishSanyin() {
       const r = backtestWinrate(rows, p);
       wr.events += r.events; wr.win += r.win; wr.loss += r.loss; wr.pending += r.pending;
       // 模拟交易：每个击球区出手事件按条件止盈止损规则回放（每笔固定 1 万元）
-      const sim = simulateTrades(rows, p, TRADE_RULES, { code, name: sanyinName(code), strategyId: 'sanyin', strategyName: '涨停回调战法' });
+      const sim = simulateTrades(rows, p, REPLAY_RULES, { code, name: sanyinName(code), strategyId: 'sanyin', strategyName: '涨停回调战法' });
       for (const x of sim.trades) x._rows = rows;
       sanyinTrades.push(...sim.trades);
       skippedHigh += sim.skippedHigh;
@@ -1327,7 +1331,7 @@ function publishSanyin() {
     for (const [code, rows] of sanyin.klines.entries()) {
       const name = nameMap.get(code) || sanyinName(code);
       for (const def of engineDefs) {
-        const s2 = simulateByEngine(rows, TRADE_RULES, { code, name, strategyId: def.id, strategyName: def.name }, (rr, i) => {
+        const s2 = simulateByEngine(rows, REPLAY_RULES, { code, name, strategyId: def.id, strategyName: def.name }, (rr, i) => {
           const sig = def.run(rr.slice(0, i + 1));
           if (!sig || sig.stage !== 'action') return null;
           return {
@@ -1401,7 +1405,7 @@ function publishSanyin() {
       if (!boards || rows.length < 8) continue;
       const name = nameMap.get(code) || sanyinName(code);
       // ===== A 轨：断板 → 首阴（非跌停）→ 次日高开 ≥0.5% 且不破开盘价 -3% → 开盘价买入 =====
-      const s3 = simulateByEngine(rows, TRADE_RULES, { code, name, strategyId: 'dragonweak', strategyName: '龙头弱转强' }, (rr, i) => {
+      const s3 = simulateByEngine(rows, REPLAY_RULES, { code, name, strategyId: 'dragonweak', strategyName: '龙头弱转强' }, (rr, i) => {
         if (i < 6) return null;
         let lastLU = -1;
         for (let k = i - 1; k > 0; k--) { if (dwIsLU(rr, k)) { lastLU = k; break; } }
@@ -1433,7 +1437,7 @@ function publishSanyin() {
       dwA.push(...s3.trades);
       skippedHigh += s3.skippedHigh;
       // ===== B 轨：连跌 3 天 → 收阳站上 5 日线 + 回调 ≥5% → 收盘价买入 =====
-      const s4 = simulateByEngine(rows, TRADE_RULES, { code, name, strategyId: 'dragonweak', strategyName: '龙头弱转强' }, (rr, i) => {
+      const s4 = simulateByEngine(rows, REPLAY_RULES, { code, name, strategyId: 'dragonweak', strategyName: '龙头弱转强' }, (rr, i) => {
         if (i < 22) return null;
         let peakB = 0;
         let peakDate = null;
@@ -1489,29 +1493,12 @@ function publishSanyin() {
     const yaoguTrades = [];
     for (const [code, rows] of sanyin.klines.entries()) {
       const name = nameMap.get(code) || sanyinName(code);
-      const sim = simulateYaogu(rows, yp, { code, name, strategyId: 'yaogu', strategyName: '短线抓妖' }, TRADE_RULES);
+      const sim = simulateYaogu(rows, yp, { code, name, strategyId: 'yaogu', strategyName: '短线抓妖' }, REPLAY_RULES);
       for (const x of sim.trades) x._rows = rows;
       yaoguTrades.push(...sim.trades);
       skippedHigh += sim.skippedHigh;
     }
     allTrades.push(...yaoguTrades);
-    // ===== 盘中卖出锁定 =====
-    // 当日K线未收定，价格来回波动会让卖出条件时成立时不成立，导致同一标的一会儿「已平仓」一会儿「持仓」。
-    // 处理：盘中一旦回放判定卖出，就按当时的成交价锁定平仓，当日后续扫描一律沿用，收盘前不再回退。
-    const todayStr = bjDateStr();
-    const lockKey = (t) => `${t.strategyId || 'sanyin'}|${t.code}|${t.buyDate}`;
-    const lock = state.intradayExits && state.intradayExits.date === todayStr ? state.intradayExits : { date: todayStr, items: {} };
-    if (!lock.items) lock.items = {};
-    for (const t of allTrades) {
-      if (t.sellDate === todayStr && !lock.items[lockKey(t)]) lock.items[lockKey(t)] = { price: t.sellPrice, exit: t.exit };
-    }
-    if (marketPhase().open) {
-      for (const t of allTrades) {
-        const f = lock.items[lockKey(t)];
-        if (f && !t.sellDate) forceCloseTrade(t, f.price, todayStr, f.exit);
-      }
-    }
-    state.intradayExits = lock;
     const total = wr.win + wr.loss;
     st.stats = {
       events: wr.events,
