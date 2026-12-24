@@ -1683,6 +1683,7 @@ function tradesView() {
   ${banner()}
   ${tabBar}
   ${orderPadView()}
+  ${pnlCalendarView('trades', closedAll)}
   <div class="card">
     <div class="card-h"><div><div class="card-t">模拟账户 · 复利（${esc(stratLabel)}）</div><div class="card-s">${t.account ? `每战法独立 ${cny(t.account.initial)} 起始 · 最多同时持 ${t.account.maxPos} 只 · 单只 ≤ 当日权益 ${t.account.posPct}%` : `每笔固定 ${cny(cap)} 元`}${t.generatedAt ? ` · ${esc(String(t.generatedAt).slice(0, 16).replace('T', ' '))} 生成` : ''}${foldNote('accScope', '账户口径说明', `${t.account ? `${range === 'all' ? '全历史数据' : `${accList.length ? esc(accList[0].startDate) : '--'} 起（${esc(rangeLabel)}）`} · 复利滚动 · ` : ''}买入按出手日收盘价、卖出按盘中动态触发价成交；当前权益含持仓市值。`)}</div></div>
       <span class="chip ok"><i class="dot"></i>已平仓 ${agg ? agg.closed : st.closed} 笔 · 持仓 ${agg ? agg.open : st.open} 笔</span></div>
@@ -3735,6 +3736,21 @@ document.addEventListener('click', (e) => {
     render();
     return;
   }
+  // 盈亏日历：时间段 / 月度视图的日-周聚合切换（模拟与实盘各自独立记忆）
+  const pcRange = e.target.closest('[data-pc-range]');
+  if (pcRange) {
+    if (!S.pc) S.pc = {};
+    S.pc[pcRange.dataset.pcSrc] = { ...(S.pc[pcRange.dataset.pcSrc] || {}), range: pcRange.dataset.pcRange };
+    render();
+    return;
+  }
+  const pcMode = e.target.closest('[data-pc-mode]');
+  if (pcMode) {
+    if (!S.pc) S.pc = {};
+    S.pc[pcMode.dataset.pcSrc] = { ...(S.pc[pcMode.dataset.pcSrc] || {}), mode: pcMode.dataset.pcMode };
+    render();
+    return;
+  }
   const poolBtn = e.target.closest('[data-pool]');
   if (poolBtn) {
     S.poolFocus = { sid: poolBtn.dataset.sid, stage: poolBtn.dataset.pool };
@@ -3927,6 +3943,135 @@ function initIcons() {
 const LIVE_PERIODS = [['day', '每日复盘'], ['week', '每周复盘'], ['month', '每月复盘']];
 const money = (v) => `¥${Math.round(Number(v) || 0).toLocaleString('zh-CN')}`;
 const signed = (v) => `${Number(v) >= 0 ? '+' : '-'}${money(Math.abs(Number(v) || 0))}`;
+
+/* ================= 盈亏日历（盈利日志：模拟交易 + 实盘记录共用） ================= */
+// 口径：按「平仓日」归集已实现盈亏；收益率 = 区间已实现盈亏 / 区间平仓买入成本
+// 时间段可扩展开关：往 PC_RANGES 增加一项，并在 pnlCalendarView 里补对应聚合分支即可
+const PC_RANGES = [['week', '近一周'], ['month', '近一月'], ['year', '近一年']];
+const PC_WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
+const PC_EMPTY = { pnl: 0, cost: 0, n: 0 };
+const pcDay = (ds, n = 0) => {
+  const d = new Date(`${ds}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const pcDow = (ds) => new Date(`${ds}T00:00:00Z`).getUTCDay(); // 0=周日
+const pcMonday = (ds) => pcDay(ds, -((pcDow(ds) + 6) % 7)); // 所在周的周一
+const pcMd = (ds) => ds.slice(5); // MM-DD
+// 已平仓交易 → 按平仓日归集（盈亏 / 平仓成本 / 笔数）
+function pcDaily(trades) {
+  const m = new Map();
+  for (const t of trades || []) {
+    const d = String(t.sellDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    const pnl = Number(t.pnl) || 0;
+    const cost = Number(t.cost != null ? t.cost
+      : (t.costAmount != null ? t.costAmount : (Number(t.buyPrice) || 0) * (Number(t.shares) || 0))) || 0;
+    const c = m.get(d) || { pnl: 0, cost: 0, n: 0 };
+    c.pnl += pnl; c.cost += cost; c.n += 1;
+    m.set(d, c);
+  }
+  return m;
+}
+const pcRangeSum = (m, from, to) => {
+  let pnl = 0; let cost = 0; let n = 0;
+  for (const [d, v] of m) {
+    if (d < from || d > to) continue;
+    pnl += v.pnl; cost += v.cost; n += v.n;
+  }
+  return { pnl, cost, n };
+};
+const pcRate = (v) => (v.cost > 0 ? +((v.pnl / v.cost) * 100).toFixed(2) : null);
+const pcRateTxt = (v) => { const r = pcRate(v); return r == null ? '' : pctTxt(r); };
+const pcAmt = (v) => (v.n ? `${v.pnl >= 0 ? '+' : '-'}${money(Math.abs(v.pnl))}` : '--');
+const pcTone = (v) => (v.n ? cls(v.pnl) : 'pc-void');
+const pcCell = (head, sub, v) => `<div class="pc-cell ${pcTone(v)}">
+    <div class="pc-cd">${esc(head)}${sub ? `<span>${esc(sub)}</span>` : ''}</div>
+    <div class="pc-cv">${pcAmt(v)}</div>
+    <div class="pc-cp">${pcRateTxt(v)}</div>
+  </div>`;
+
+// src：'live'（实盘账本）| 'trades'（模拟账户），两者各有独立的时间段/聚合状态
+function pnlCalendarView(src, trades) {
+  if (!S.pc) S.pc = {};
+  const st = S.pc[src] || {};
+  const range = PC_RANGES.some(([k]) => k === st.range) ? st.range : 'week';
+  const mode = st.mode === 'week' ? 'week' : 'day';
+  const today = bjToday();
+  const m = pcDaily(trades);
+  let from = pcDay(today, -6);
+  let body = '';
+  if (range === 'week') {
+    const days = [];
+    for (let i = 6; i >= 0; i--) days.push(pcDay(today, -i));
+    body = `<div class="pc-week">${days.map((d) => pcCell(pcMd(d), `周${PC_WEEKDAY[pcDow(d)]}`, m.get(d) || PC_EMPTY)).join('')}</div>`;
+  } else if (range === 'month') {
+    from = pcDay(today, -29);
+    if (mode === 'week') {
+      const rows = [];
+      let ws = pcMonday(from);
+      while (ws <= today) {
+        const we = pcDay(ws, 6);
+        const s0 = ws < from ? from : ws;
+        const e0 = we > today ? today : we;
+        const v = pcRangeSum(m, s0, e0);
+        rows.push(`<div class="pc-wrow ${pcTone(v)}">
+          <div class="pc-wl">${pcMd(s0)} ~ ${pcMd(e0)}<span>${pcDow(s0) === 1 ? '整周' : '跨期'}</span></div>
+          <div class="pc-wv">${pcAmt(v)}</div>
+          <div class="pc-wp">${pcRateTxt(v)}</div>
+          <div class="pc-wn">${v.n ? `${v.n} 笔` : '--'}</div>
+        </div>`);
+        ws = pcDay(ws, 7);
+      }
+      body = `<div class="pc-weeks">${rows.join('')}</div>`;
+    } else {
+      const lead = (pcDow(from) + 6) % 7; // 周一为第一列，补齐首行空位
+      const cells = [];
+      for (let i = 0; i < lead; i++) cells.push('<div class="pc-cell pc-blank"></div>');
+      for (let d = from; d <= today; d = pcDay(d, 1)) cells.push(pcCell(pcMd(d), '', m.get(d) || PC_EMPTY));
+      body = `<div class="pc-grid">${['一', '二', '三', '四', '五', '六', '日'].map((w) => `<div class="pc-wh">周${w}</div>`).join('')}${cells.join('')}</div>`;
+    }
+  } else {
+    const months = [];
+    let y = Number(today.slice(0, 4));
+    let mo = Number(today.slice(5, 7));
+    for (let i = 0; i < 12; i++) {
+      months.unshift(`${y}-${String(mo).padStart(2, '0')}`);
+      mo -= 1;
+      if (mo === 0) { mo = 12; y -= 1; }
+    }
+    from = `${months[0]}-01`;
+    const monthly = new Map();
+    for (const [d, v] of m) {
+      const k = d.slice(0, 7);
+      const c = monthly.get(k) || { pnl: 0, cost: 0, n: 0 };
+      c.pnl += v.pnl; c.cost += v.cost; c.n += v.n;
+      monthly.set(k, c);
+    }
+    body = `<div class="pc-year">${months.map((k) => pcCell(`${Number(k.slice(5, 7))}月`, k.slice(0, 4), monthly.get(k) || PC_EMPTY)).join('')}</div>`;
+  }
+  const total = pcRangeSum(m, from, today);
+  const totalRate = pcRate(total);
+  const ctrl = `<div class="pnl-cal-ctrl">
+    <div class="seg">${PC_RANGES.map(([k, l]) => `<button data-pc-src="${src}" data-pc-range="${k}" class="${range === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${range === 'month' ? `<div class="seg"><button data-pc-src="${src}" data-pc-mode="day" class="${mode === 'day' ? 'on' : ''}">按日</button><button data-pc-src="${src}" data-pc-mode="week" class="${mode === 'week' ? 'on' : ''}">按周</button></div>` : ''}
+  </div>`;
+  const tip = total.n ? '' : `<div class="pc-tip">区间内暂无已平仓交易，平仓后当天自动计入（日历只显示已实现盈亏）。</div>`;
+  return `<div class="card mt pnl-cal" id="pnlCal-${src}">
+    <div class="card-h">
+      <div><div class="card-t">盈亏日历 ${total.n ? `<span class="tag ${total.pnl >= 0 ? 'rd' : 'gn'}">${total.pnl >= 0 ? '盈' : '亏'} ${signed(total.pnl)}</span>` : ''}</div>
+        <div class="card-s">按平仓日归集已实现盈亏 · 收益率＝区间盈亏 / 平仓买入成本 · 红盈绿亏 · ${esc(from)} ~ ${esc(today)}</div></div>
+      ${ctrl}
+    </div>
+    <div class="pc-body">
+      ${tip}${body}
+      <div class="pc-total">区间合计 <b class="${cls(total.pnl)}">${total.n ? signed(total.pnl) : '--'}</b>
+        · 收益率 <b class="${cls(totalRate || 0)}">${totalRate == null ? '--' : pctTxt(totalRate)}</b>
+        · ${total.n} 笔已平仓</div>
+    </div>
+  </div>`;
+}
+
 const LIVE_OPS_DONE_KEY = 'qai_live_ops_done_v1'; // 今日操作提示确认记录：{ 'YYYY-MM-DD': { 操作key: 确认时间 } }
 let liveOpsAt = null; // 操作提示最近一次盘中刷新时刻（ISO）
 
@@ -4291,7 +4436,7 @@ function liveView() {
   </div>`;
   const head = `${liveGuideView()}${liveOpsView()}`;
   if (!S.live) return `${banner()}${head}<div class="card"><div class="empty">实盘账本加载中…</div></div>${tabs}`;
-  return `${banner()}${head}${liveAccountView(S.live)}${tabs}${tab === 'review' ? liveReviewView() : liveBookView(S.live)}`;
+  return `${banner()}${head}${liveAccountView(S.live)}${tabs}${tab === 'review' ? liveReviewView() : `${pnlCalendarView('live', S.live.closed || [])}${liveBookView(S.live)}`}`;
 }
 
 function liveAccountView(d) {
