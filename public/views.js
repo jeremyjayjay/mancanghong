@@ -3551,6 +3551,7 @@ document.addEventListener('click', (e) => {
     const key = thLiveOps.dataset.los;
     const cur = S.liveOpsSort;
     S.liveOpsSort = cur && cur.key === key ? { key, dir: cur.dir === 1 ? -1 : 1 } : { key, dir: 1 };
+    S.liveOpsPage = 1; // 换排序回到第 1 页
     render();
     return;
   }
@@ -3631,8 +3632,13 @@ document.addEventListener('click', (e) => {
     focusChartOnTrade(b, s);
     return;
   }
+  const stockBack = e.target.closest('[data-stock-back]');
+  if (stockBack) {
+    closeStock();
+    return;
+  }
   const stock = e.target.closest('[data-stock]');
-  if (stock) {
+  if (stock && !e.target.closest('button, a, select, input')) {
     e.preventDefault();
     const container = stock.closest('[data-stock-list]') || stock.closest('.list') || stock.parentElement;
     const siblings = container ? [...container.querySelectorAll('[data-stock]')] : [stock];
@@ -3958,6 +3964,7 @@ function liveOpsItems() {
   if (ph === 'weekend' || ph === 'pre') return [];
   const dl = S.sanyinDayLimit || {};
   const today = bjToday();
+  const doneToday = readStore(LIVE_OPS_DONE_KEY, {})[today] || {};
   const out = [];
   const cap = liveCapacity();
   const sigByCode = new Map((S.signals || []).map((x) => [normCode(x.code), x]));
@@ -4001,16 +4008,18 @@ function liveOpsItems() {
       price: px, defense: Number(x.defense) || null,
       bigDate: x.bigDate || null,
       theme: typeof x.isMainTheme === 'boolean' ? x.isMainTheme : null,
-      dist, shares: suggestShares(px)
+      dist, shares: suggestShares(px), cur: curP
     };
+    const key = `B|${x.strategyId || 'sanyin'}|${c}`;
     if (a && a.status === 'cancel') {
       out.push({
-        ...base, key: `B|${x.strategyId || 'sanyin'}|${c}`,
+        ...base, key,
         side: 'B', group: 'buy-action', status: 'cancel',
         note: `9:25 开盘 ${n2(a.open)} 跌破防守价 ${n2(a.defense)} → 撤单不接`
       });
       continue;
     }
+    if (!doneToday[key] && curP != null && px > 0 && curP < px - 0.001) continue; // 未实操且股价已跌破击球区 → 移出
     if (used >= cap.cap) { omitted++; continue; } // 实盘仓位/资金不足 → 不提醒
     used++;
     const isSanyin = x.strategyId === 'sanyin';
@@ -4021,7 +4030,7 @@ function liveOpsItems() {
     if (x.execState === 'unfilled') note += ` · 模拟未成交：${x.execReason || '仓位/资金约束'}`;
     if (x.dayRank) note += ` · 今日第 ${x.dayRank}/${x.dayTotal || x.dayRank} 笔`;
     out.push({
-      ...base, key: `B|${x.strategyId || 'sanyin'}|${c}`,
+      ...base, key,
       side: 'B', group: 'buy-action', status: 'ready', note, fill: null
     });
   }
@@ -4039,12 +4048,15 @@ function liveOpsItems() {
   });
   for (const x of prepPool) {
     if (used >= cap.cap) { omitted++; continue; }
-    used++;
     const c = normCode(x.code);
     const sig = sigByCode.get(c) || {};
     const zp = Number(x.zonePx);
+    const key = `B|prep|${c}`;
+    const curP = Number(x.price) > 0 ? Number(x.price) : null;
+    if (!doneToday[key] && curP != null && zp > 0 && curP < zp - 0.001) continue; // 未实操且股价已跌破击球区 → 移出
+    used++;
     out.push({
-      key: `B|prep|${c}`,
+      key,
       side: 'B', group: 'buy-watch', code: x.code, name: x.name,
       strategyName: x.strategyName || '涨停回调战法',
       price: zp, defense: Number(x.defense) || null, status: 'prep',
@@ -4052,7 +4064,7 @@ function liveOpsItems() {
       theme: typeof x.isMainTheme === 'boolean' ? x.isMainTheme
         : (typeof sig.isMainTheme === 'boolean' ? sig.isMainTheme : null),
       dist: x.zoneDistPct != null ? Number(x.zoneDistPct) : null,
-      shares: suggestShares(zp),
+      shares: suggestShares(zp), cur: curP,
       note: `现价 ${n2(x.price)}，距击球区 ${n2(x.zoneDistPct)}% → 提前挂条件单，回落触及即买入，防守 ${n2(x.defense)}`
     });
   }
@@ -4083,7 +4095,7 @@ function liveOpsItems() {
       bigDate: p.bigDate || (sig && sig.bigDate) || null,
       theme: sig && typeof sig.isMainTheme === 'boolean' ? sig.isMainTheme : null,
       dist: px != null && line > 0 ? +(((px - line) / line) * 100).toFixed(2) : null,
-      shares: Number(p.shares) || 0,
+      shares: Number(p.shares) || 0, cur: px,
       note: hit
         ? `实盘持仓现价 ${n2(px)} 已跌破${label} → 立即卖出（${pctTxt(p.pnlPct)}）`
         : `实盘持仓 · ${label} · 现价 ${px != null ? n2(px) : '--'}，距卖出线 ${px != null && line > 0 ? `${n2(((px - line) / line) * 100)}%` : '--'}，跌破即挂单卖出`
@@ -4134,7 +4146,14 @@ function liveOpsView() {
     const on = !!(sortState && sortState.key === key);
     return `<th data-los="${key}" title="点击排序，再点切换升/降序">${label}<i class="si${on ? ' on' : ''}">${on ? (sortState.dir === 1 ? '▲' : '▼') : '↕'}</i></th>`;
   };
-  const rows = list.map((it) => {
+  // 分页：默认每页 10 条，可切换每页条数并翻页
+  const PAGE_SIZES = [10, 20, 30, 50, 100];
+  const pageSize = PAGE_SIZES.includes(Number(S.liveOpsPageSize)) ? Number(S.liveOpsPageSize) : 10;
+  const pages = Math.max(1, Math.ceil(list.length / pageSize));
+  const page = Math.min(Math.max(1, Number(S.liveOpsPage) || 1), pages);
+  S.liveOpsPage = page;
+  const shown = list.slice((page - 1) * pageSize, page * pageSize);
+  const rows = shown.map((it) => {
     const st = LIVE_OP_STATUS[it.status];
     const done = !!doneMap[it.key];
     const sideTxt = it.side === 'B' ? '买入' : '卖出';
@@ -4143,7 +4162,7 @@ function liveOpsView() {
     const themeTxt = it.theme === true ? '<span class="tag rd">是</span>'
       : it.theme === false ? '<span style="color:#7b8da4">否</span>'
         : '<span style="color:#5b7194">--</span>';
-    return `<tr class="live-op-row ${rowCls}">
+    return `<tr class="live-op-row clickable ${rowCls}" data-stock="${esc(it.code)}" data-name="${esc(it.name || '')}" data-big-date="${esc(it.bigDate || '')}" data-strategy="${esc(it.strategyName || '')}" data-trade-marks="1">
       <td><b>${esc(it.name || it.code)}</b> <span style="color:#6f8199">${esc(String(it.code).toUpperCase())}</span> <span class="tag">${esc(it.strategyName)}</span></td>
       <td><span class="tag ${it.side === 'B' ? 'rd' : 'gn'}">${sideTxt}</span> <b class="num">${n2(it.price)}</b> <span class="tag ${st.cls}">${st.text}</span></td>
       <td class="live-op-reason">${esc(it.note)}</td>
@@ -4157,6 +4176,14 @@ function liveOpsView() {
         : '<span style="color:#5b7194">--</span>'}</td>
     </tr>`;
   }).join('');
+  const pager = `<div class="live-ops-pager">
+    <span>共 ${list.length} 条 · 第 ${page}/${pages} 页</span>
+    <label>每页 <select class="trade-sel" data-live-ops-size aria-label="每页条数">${PAGE_SIZES.map((n) => `<option value="${n}"${pageSize === n ? ' selected' : ''}>${n}</option>`).join('')}</select> 条</label>
+    <span class="live-ops-pager-btns">
+      <button class="btn sm" data-live-ops-page="prev"${page <= 1 ? ' disabled' : ''}>‹ 上一页</button>
+      <button class="btn sm" data-live-ops-page="next"${page >= pages ? ' disabled' : ''}>下一页 ›</button>
+    </span>
+  </div>`;
   const table = `<div class="st-table-wrap live-ops-tbl"><table class="st-table"><thead><tr>
       ${lh('name', '标的名称/编码')}
       ${lh('guide', '挂单买卖指导')}
@@ -4166,7 +4193,7 @@ function liveOpsView() {
       ${lh('shares', '建议股数')}
       ${lh('theme', '主流概念板块')}
       ${lh('status', '状态/操作')}
-    </tr></thead><tbody>${rows}</tbody></table></div>`;
+    </tr></thead><tbody>${rows}</tbody></table></div>${pager}`;
   const metaTxt = cap.known
     ? `实盘持仓 ${cap.openCount}/${LIVE_MAX_POS} 只 · 可用资金 ${money(cap.cash)} · 剩余可开仓 ${cap.cap} 只${liveOpsMeta.omitted ? `（另有 ${liveOpsMeta.omitted} 只达标/预备标的因仓位不足未列出）` : ''}${liveOpsMeta.sellMissing ? ` · ${liveOpsMeta.sellMissing} 只实盘持仓未设止损价` : ''}`
     : '实盘账本加载中';
@@ -4698,6 +4725,14 @@ document.addEventListener('change', async (e) => {
   const opsStrat = e.target.closest('[data-live-ops-strategy]');
   if (opsStrat) {
     S.liveOpsStrategy = opsStrat.value || '涨停回调战法';
+    S.liveOpsPage = 1;
+    render();
+    return;
+  }
+  const opsSize = e.target.closest('[data-live-ops-size]');
+  if (opsSize) {
+    S.liveOpsPageSize = Math.max(1, Number(opsSize.value) || 10);
+    S.liveOpsPage = 1;
     render();
     return;
   }
@@ -4746,6 +4781,13 @@ document.addEventListener('click', async (e) => {
   const opDone = e.target.closest('[data-live-op-done]');
   if (opDone) {
     await confirmLiveOp(opDone.dataset.liveOpDone);
+    return;
+  }
+  const opPage = e.target.closest('[data-live-ops-page]');
+  if (opPage) {
+    const dir = opPage.dataset.liveOpsPage === 'next' ? 1 : -1;
+    S.liveOpsPage = Math.max(1, (Number(S.liveOpsPage) || 1) + dir);
+    render();
     return;
   }
   const per = e.target.closest('[data-review-period]');

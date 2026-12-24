@@ -21,7 +21,7 @@ const S = {
   poolTab: 'action', poolPage: 1, poolPageSize: 12, miniCache: new Map(), rulesOpen: new Set(),
   tradeRange: 'all', tradeStrategy: 'all', tradeSort: {},
   tradeTab: 'detail', trevPeriod: 'week', trevDate: null, trev: null, trevLoading: false, trevAi: null, trevAiLoading: false,
-  live: null, liveTab: 'positions', liveOpsStrategy: '涨停回调战法', reviewPeriod: 'week', reviewStrategy: 'all', review: null, reviewLoading: false,
+  live: null, liveTab: 'positions', liveOpsStrategy: '涨停回调战法', liveOpsPage: 1, liveOpsPageSize: 10, reviewPeriod: 'week', reviewStrategy: 'all', review: null, reviewLoading: false,
   aiReview: null, aiLoading: false,
   lastUpdated: null, signalsUpdatedAt: null, loading: false
 };
