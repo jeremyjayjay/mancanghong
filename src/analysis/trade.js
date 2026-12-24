@@ -293,6 +293,9 @@ function simulateTrades(rows, p, R, meta) {
     }
     if (t < 0) { k = nextK > 0 ? nextK : (skip > 0 ? skip + 1 : k + 1); continue; }
     const a = rows[t];
+    // 盘中跳过「今天」的买入：当日K线未收定，盘中价格来回波动会让同一标的的成交反复出现/消失，
+    // 收盘后K线定型再确认当日成交（账户在盘中保持昨收状态，不再抖动）
+    if (R.skipBuyDate && a.date === R.skipBuyDate) { k = t + 1; continue; }
     if (p.noBuyDates && p.noBuyDates.has(a.date)) { k = t + 1; continue; } // 大盘开盘绿盘不买
     if (prevLimitDownBlocked(rows, t, p)) { k = t + 1; continue; } // 前日跌停且前日大盘未同步大跌：不出手
     const b1445 = p.body1445 && p.body1445.get ? p.body1445.get(`${meta.code}|${a.date}`) : undefined;
@@ -547,6 +550,15 @@ function applyDailyLimit(plans, limit = 3) {
   for (const [date, arr] of byDay) {
     void date;
     // 先触及先买：保留信号生成顺序（不再按当日实体强度排序——收盘实体开盘时不可知，属未来函数）
+    // 但生成顺序来自全市场K线的遍历顺序，数据源每次返回的代码顺序可能不同，
+    // 会让同一天的名额分配在重算时互换（历史成交因此「凭空消失/出现」）→ 先按确定性键排序：
+    // ① 开盘即成交（open）优先，② 再按代码升序兜底，保证任何一次重算结果完全一致
+    arr.sort((a, b) => {
+      const ga = a.buyMode === 'open' ? 0 : 1;
+      const gb = b.buyMode === 'open' ? 0 : 1;
+      if (ga !== gb) return ga - gb;
+      return String(a.code || '') < String(b.code || '') ? -1 : String(a.code || '') > String(b.code || '') ? 1 : 0;
+    });
     arr.forEach((p, i) => {
       p.dayRank = i + 1;
       p.daySignalCount = arr.length;

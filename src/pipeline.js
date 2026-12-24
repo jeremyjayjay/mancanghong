@@ -1240,7 +1240,7 @@ function publishSanyin() {
   // 盘中回放口径：日K的全部卖出条件都以「收盘价」确认（冲高回落/线下收阴/破位未收复/10日线/时间止损），
   // 若用未收盘的当日K线提前判定，价格来回波动会让同一标的「已平仓↔持仓」反复翻转，
   // 故盘中一律跳过「当天」的卖出判定，收盘后K线定型再确认（skipSellDate 由 checkExitDay 识别）
-  const REPLAY_RULES = { ...TRADE_RULES, skipSellDate: marketPhase().open ? bjDateStr() : null };
+  const REPLAY_RULES = { ...TRADE_RULES, skipSellDate: marketPhase().open ? bjDateStr() : null, skipBuyDate: marketPhase().open ? bjDateStr() : null };
   const yp = yaoguParams();
   const yaoguSignals = [];
   for (const [code, rows] of sanyin.klines.entries()) {
