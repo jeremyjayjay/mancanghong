@@ -140,7 +140,8 @@ function foldNote(key, label, html) {
   </details>`;
 }
 // 挂单提醒双片区：买入挂单（明日条件单）+ 卖出挂单（持仓明日防守单）
-function orderPadView() {
+// 挂单提醒的数据源：实盘页「今日操作提示」复用同一份数据，保证两处口径完全一致
+function orderPadData() {
   const s = S.signals || [];
   const t = S.trades || {};
   // 9:25 集合竞价结果快照（后端每日采集一次）：用于标注买入挂单在竞价后的状态
@@ -177,6 +178,11 @@ function orderPadView() {
     const mode = trail != null ? 'trail' : 'break';
     return { x, line, mode, strategyName: a.name || x.strategyName };
   }));
+  return { s, t, auc, aucByCode, liveByCode, buyList, sellList };
+}
+
+function orderPadView() {
+  const { s, t, auc, aucByCode, liveByCode, buyList, sellList } = orderPadData();
   const buyHover = (x) => JSON.stringify({
     code: x.code,
     title: `${x.name} · 买入挂单`,
@@ -3960,48 +3966,55 @@ function liveOpsItems() {
       key: `B|${x.strategyId || 'sanyin'}|${normCode(x.code)}`,
       side: 'B', group: 'buy-action', code: x.code, name: x.name,
       strategyName: x.strategyName || '涨停回调战法',
-      price: px, status, note
+      price: px, status, note,
+      defense: Number(x.defense) || null,
+      fill: x.execState === 'bought' ? (Number(x.execPrice) || px) : (a && a.status === 'hit' ? Number(a.open) : null)
     });
   }
-  // ② 买入预备：涨停回调战法观察池中距击球区 ≤3%（与挂单提醒同口径），提前准备条件单
-  const watchNear = (S.signals || [])
-    .filter((x) => x.strategyId === 'sanyin' && x.stage === 'watch' && !greenBlock
-      && x.zonePx > 0 && x.zoneDistPct != null && x.zoneDistPct >= 0 && x.zoneDistPct <= 3)
-    .sort((a, b) => a.zoneDistPct - b.zoneDistPct)
-    .slice(0, 12);
-  for (const x of watchNear) {
+  // ② 买入预备 + ③ 卖出条件单：直接复用「挂单提醒」表格的数据源，保证两处口径完全一致
+  const pad = orderPadData();
+  const actCodes = new Set(out.filter((it) => it.side === 'B').map((it) => normCode(it.code)));
+  for (const x of pad.buyList) {
+    const c = normCode(x.code);
+    if (actCodes.has(c) || greenBlock) continue; // 已在出手池组 / 绿盘日不开新仓
+    const a = pad.aucByCode.get(c);
+    let status = 'prep';
+    let note = `现价 ${n2(x.price)}，距击球区 ${n2(x.zoneDistPct)}% → 提前挂条件单，回落触及即买入，防守 ${n2(x.defense)}`;
+    if (a && a.status === 'cancel') {
+      status = 'cancel';
+      note = `9:25 开盘 ${n2(a.open)} 跌破防守价 ${n2(a.defense)} → 撤单不接`;
+    } else if (a && a.status === 'hit') {
+      status = 'filled';
+      note = `9:25 开盘 ${n2(a.open)} 击穿挂单价 ${n2(x.zonePx)} → 按开盘价成交`;
+    }
     out.push({
-      key: `B|prep|${normCode(x.code)}`,
+      key: `B|prep|${c}`,
       side: 'B', group: 'buy-watch', code: x.code, name: x.name,
       strategyName: x.strategyName || '涨停回调战法',
-      price: Number(x.zonePx), status: 'prep',
-      note: `现价 ${n2(x.price)}，距击球区 ${n2(x.zoneDistPct)}% → 提前挂条件单，回落触及即买入，防守 ${n2(x.defense)}`
+      price: Number(x.zonePx), defense: Number(x.defense) || null,
+      fill: a && a.status === 'hit' ? Number(a.open) : null,
+      status, note
     });
   }
-  // ③ 卖出：持仓卖出条件单（移动止盈 / 破位止损），提前挂好并盯是否已触发
   const seen = new Set();
-  for (const a of ((S.trades && S.trades.accounts) || [])) {
-    if (a.id === 'limitdown') continue; // 连续跌停：次日必卖，不挂条件单
-    for (const h of (a.holdings || [])) {
-      const trail = h.trailLine != null && Number(h.trailLine) > 0 ? Number(h.trailLine) : null;
-      const low = h.actionLow != null && Number(h.actionLow) > 0 ? Number(h.actionLow) : null;
-      const line = trail != null ? trail : low;
-      const px = h.marketPrice != null ? Number(h.marketPrice) : null;
-      if (line == null) continue;
-      const key = `S|${normCode(h.code)}|${h.buyDate || ''}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const label = trail != null ? '移动止盈' : '破位止损';
-      const hit = px != null && px <= line;
-      out.push({
-        key, side: 'S', group: 'sell', code: h.code, name: h.name,
-        strategyName: a.name || h.strategyName || '涨停回调战法',
-        price: line, status: hit ? 'triggered' : 'holding',
-        note: hit
-          ? `现价 ${n2(px)} 已跌破${label}线 → 立即卖出（${pctTxt(h.pnlPct)}）`
-          : `${label} · 现价 ${px != null ? n2(px) : '--'}，距卖出线 ${px != null && line > 0 ? `${n2(((px - line) / line) * 100)}%` : '--'}，跌破即挂单成交`
-      });
-    }
+  for (const it of pad.sellList) {
+    const h = it.x;
+    const line = it.line;
+    if (line == null) continue;
+    const key = `S|${normCode(h.code)}|${h.buyDate || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const px = h.marketPrice != null ? Number(h.marketPrice) : null;
+    const label = it.mode === 'trail' ? '移动止盈' : '破位止损';
+    const hit = px != null && px <= line;
+    out.push({
+      key, side: 'S', group: 'sell', code: h.code, name: h.name,
+      strategyName: it.strategyName || '涨停回调战法',
+      price: Number(line), status: hit ? 'triggered' : 'holding',
+      note: hit
+        ? `现价 ${n2(px)} 已跌破${label}线 → 立即卖出（${pctTxt(h.pnlPct)}）`
+        : `${label} · 现价 ${px != null ? n2(px) : '--'}，距卖出线 ${px != null && line > 0 ? `${n2(((px - line) / line) * 100)}%` : '--'}，跌破即挂单成交`
+    });
   }
   // ④ 卖出：实盘账本持仓止损条件单
   for (const p of ((S.live && S.live.open) || [])) {
@@ -4081,7 +4094,7 @@ function liveOpsView() {
     <div class="card-h">
       <div><div class="card-t">今日操作提示 <span class="tag ${hot ? 'rd' : pending ? 'am' : 'gn'}">${pending ? `待处理 ${pending}` : '全部已处理'}</span>
         ${pending ? `<span class="live-cd">已触发 ${cnt(items, 'triggered')} · 待挂单 ${cnt(items, 'ready')} · 预备 ${cnt(items, 'prep')} · 挂单中 ${cnt(items, 'holding')}</span>` : ''}</div>
-        <div class="card-s">提前给出挂单价：出手池达标 → 挂单买入；观察池接近击球区 → 预备；持仓 → 卖出条件单。9:25 竞价后立即刷新、盘中每分钟刷新${liveOpsAt ? ` · 更新 ${esc(bjHm(liveOpsAt))}` : ''}</div></div>
+        <div class="card-s">提前给出挂单价：出手池达标 → 挂单买入；观察池接近击球区 → 预备；持仓 → 卖出条件单。与「挂单提醒」表格同源；确认完成后自动写入下方实盘账本。9:25 竞价后立即刷新、盘中每分钟刷新${liveOpsAt ? ` · 更新 ${esc(bjHm(liveOpsAt))}` : ''}</div></div>
       <select class="trade-sel" data-live-ops-strategy aria-label="按战法筛选">
         <option value="all"${strat === 'all' ? ' selected' : ''}>全部战法</option>
         ${names.map((n) => `<option value="${esc(n)}"${strat === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}
@@ -4472,6 +4485,53 @@ async function deleteLive(id) {
   }
 }
 
+// 确认完成操作 → 自动写入实盘账本（买入建仓 / 卖出清仓），并标记为已完成处理
+// 买入股数按每笔 1 万元口径取 100 股整数倍；实际成交价不同可到持仓里改
+async function confirmLiveOp(key) {
+  const item = liveOpsItems().find((it) => it.key === key);
+  const store = readStore(LIVE_OPS_DONE_KEY, {});
+  const day = bjToday();
+  if (!store[day]) store[day] = {};
+  store[day][key] = new Date().toISOString();
+  writeStore(LIVE_OPS_DONE_KEY, store);
+  if (!item) { render(); return; }
+  const open = (S.live && S.live.open) || [];
+  const c = normCode(item.code);
+  try {
+    if (item.side === 'B') {
+      if (item.status === 'cancel') { render(); toast('已标记完成（开盘跌破防守价已撤单，未入账）'); return; }
+      if (open.some((p) => normCode(p.code) === c)) { render(); toast('已标记完成（实盘账本已有该持仓）'); return; }
+      const px = Number(item.fill) > 0 ? Number(item.fill) : Number(item.price);
+      const shares = Math.max(100, Math.floor(10000 / px / 100) * 100);
+      await liveReq('/api/live/positions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: item.code, name: item.name, buyDate: bjToday(), buyPrice: px, shares,
+          planStop: item.defense || null, strategy: item.strategyName, reason: item.note
+        })
+      });
+      await liveReload();
+      toast(`已写入实盘买入：${item.name} ${n2(px)} × ${shares} 股`);
+    } else {
+      const target = open.find((p) => normCode(p.code) === c);
+      if (!target) { render(); toast('已标记完成（实盘账本无该持仓，未写入）'); return; }
+      await liveReq(`/api/live/positions/${target.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sellPrice: Number(item.price), sellDate: bjToday() })
+      });
+      await liveReload();
+      toast(`已写入实盘卖出：${target.name} ${n2(item.price)}`);
+    }
+  } catch (err) {
+    render();
+    toast(`已完成标记，写入账本失败：${err.message}`);
+    return;
+  }
+  render();
+}
+
 // —— 盘中实时刷新出手指导 / 操作提示：9:25 竞价后立即刷新一次，盘中每 1 分钟刷新 ——
 // 只替换这两张卡片，避免打断持仓表格里正在编辑的输入框
 let liveOpsLastAt = 0;
@@ -4603,13 +4663,7 @@ document.addEventListener('click', async (e) => {
   }
   const opDone = e.target.closest('[data-live-op-done]');
   if (opDone) {
-    const store = readStore(LIVE_OPS_DONE_KEY, {});
-    const day = bjToday();
-    if (!store[day]) store[day] = {};
-    store[day][opDone.dataset.liveOpDone] = new Date().toISOString();
-    writeStore(LIVE_OPS_DONE_KEY, store);
-    render();
-    toast('已确认完成操作');
+    await confirmLiveOp(opDone.dataset.liveOpDone);
     return;
   }
   const per = e.target.closest('[data-review-period]');
