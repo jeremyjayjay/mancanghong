@@ -4069,7 +4069,7 @@ function liveOpsItems() {
 
 function liveOpsView() {
   const ph = livePhase();
-  const strat = S.liveOpsStrategy || 'all';
+  const strat = S.liveOpsStrategy || '涨停回调战法';
   const all = liveOpsItems();
   const items = strat === 'all' ? all : all.filter((it) => it.strategyName === strat);
   const doneMap = readStore(LIVE_OPS_DONE_KEY, {})[bjToday()] || {};
@@ -4641,7 +4641,7 @@ document.addEventListener('change', async (e) => {
   }
   const opsStrat = e.target.closest('[data-live-ops-strategy]');
   if (opsStrat) {
-    S.liveOpsStrategy = opsStrat.value || 'all';
+    S.liveOpsStrategy = opsStrat.value || '涨停回调战法';
     render();
     return;
   }
