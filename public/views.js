@@ -3546,6 +3546,14 @@ document.addEventListener('click', (e) => {
     render();
     return;
   }
+  const thLiveOps = e.target.closest('th[data-los]');
+  if (thLiveOps) {
+    const key = thLiveOps.dataset.los;
+    const cur = S.liveOpsSort;
+    S.liveOpsSort = cur && cur.key === key ? { key, dir: cur.dir === 1 ? -1 : 1 } : { key, dir: 1 };
+    render();
+    return;
+  }
   const rangeBtn = e.target.closest('[data-trade-range]');
   if (rangeBtn) {
     S.tradeRange = rangeBtn.dataset.tradeRange;
@@ -3952,6 +3960,7 @@ function liveOpsItems() {
   const today = bjToday();
   const out = [];
   const cap = liveCapacity();
+  const sigByCode = new Map((S.signals || []).map((x) => [normCode(x.code), x]));
   const liveOpenCodes = new Set(cap.open.map((p) => normCode(p.code)));
   const boughtToday = new Set();
   for (const p of [...((S.live && S.live.open) || []), ...((S.live && S.live.closed) || [])]) {
@@ -3962,6 +3971,7 @@ function liveOpsItems() {
   const greenBlock = !!(dl.greenDay);
   let used = 0; // 已占用的实盘可开仓数
   let omitted = 0;
+  const suggestShares = (px) => Math.max(100, Math.floor(LIVE_BUDGET / (Number(px) || 1) / 100) * 100);
 
   // ① 买入：出手池达标 → 挂单待成交（已成交/撤单/已持仓的不再提醒）
   const actionPool = (S.signals || []).filter((x) => {
@@ -3982,12 +3992,21 @@ function liveOpsItems() {
     const c = normCode(x.code);
     const px = signalTriggerPx(x);
     const a = aucByCode.get(c);
+    const curP = Number(x.price) > 0 ? Number(x.price) : null;
+    const dist = x.zoneDistPct != null ? Number(x.zoneDistPct)
+      : (curP != null ? +(((curP - px) / px) * 100).toFixed(2) : null);
+    const base = {
+      code: x.code, name: x.name,
+      strategyName: x.strategyName || '涨停回调战法',
+      price: px, defense: Number(x.defense) || null,
+      bigDate: x.bigDate || null,
+      theme: typeof x.isMainTheme === 'boolean' ? x.isMainTheme : null,
+      dist, shares: suggestShares(px)
+    };
     if (a && a.status === 'cancel') {
       out.push({
-        key: `B|${x.strategyId || 'sanyin'}|${c}`,
-        side: 'B', group: 'buy-action', code: x.code, name: x.name,
-        strategyName: x.strategyName || '涨停回调战法',
-        price: px, status: 'cancel', defense: Number(x.defense) || null,
+        ...base, key: `B|${x.strategyId || 'sanyin'}|${c}`,
+        side: 'B', group: 'buy-action', status: 'cancel',
         note: `9:25 开盘 ${n2(a.open)} 跌破防守价 ${n2(a.defense)} → 撤单不接`
       });
       continue;
@@ -4002,11 +4021,8 @@ function liveOpsItems() {
     if (x.execState === 'unfilled') note += ` · 模拟未成交：${x.execReason || '仓位/资金约束'}`;
     if (x.dayRank) note += ` · 今日第 ${x.dayRank}/${x.dayTotal || x.dayRank} 笔`;
     out.push({
-      key: `B|${x.strategyId || 'sanyin'}|${c}`,
-      side: 'B', group: 'buy-action', code: x.code, name: x.name,
-      strategyName: x.strategyName || '涨停回调战法',
-      price: px, status: 'ready', note,
-      defense: Number(x.defense) || null, fill: null
+      ...base, key: `B|${x.strategyId || 'sanyin'}|${c}`,
+      side: 'B', group: 'buy-action', status: 'ready', note, fill: null
     });
   }
 
@@ -4025,12 +4041,18 @@ function liveOpsItems() {
     if (used >= cap.cap) { omitted++; continue; }
     used++;
     const c = normCode(x.code);
+    const sig = sigByCode.get(c) || {};
+    const zp = Number(x.zonePx);
     out.push({
       key: `B|prep|${c}`,
       side: 'B', group: 'buy-watch', code: x.code, name: x.name,
       strategyName: x.strategyName || '涨停回调战法',
-      price: Number(x.zonePx), defense: Number(x.defense) || null,
-      status: 'prep',
+      price: zp, defense: Number(x.defense) || null, status: 'prep',
+      bigDate: x.bigDate || sig.bigDate || null,
+      theme: typeof x.isMainTheme === 'boolean' ? x.isMainTheme
+        : (typeof sig.isMainTheme === 'boolean' ? sig.isMainTheme : null),
+      dist: x.zoneDistPct != null ? Number(x.zoneDistPct) : null,
+      shares: suggestShares(zp),
       note: `现价 ${n2(x.price)}，距击球区 ${n2(x.zoneDistPct)}% → 提前挂条件单，回落触及即买入，防守 ${n2(x.defense)}`
     });
   }
@@ -4052,11 +4074,16 @@ function liveOpsItems() {
     if (line == null) { sellMissing++; continue; }
     const hit = px != null && px <= line;
     const label = stop != null ? '止损价' : (ref.mode === 'trail' ? '移动止盈线（参考同战法）' : '破位止损线（参考同战法）');
+    const sig = sigByCode.get(c);
     out.push({
       key: `S|live|${c}|${p.buyDate || ''}`,
       side: 'S', group: 'sell', code: p.code, name: p.name,
       strategyName: p.strategy || '未指定战法',
       price: line, status: hit ? 'triggered' : 'holding',
+      bigDate: p.bigDate || (sig && sig.bigDate) || null,
+      theme: sig && typeof sig.isMainTheme === 'boolean' ? sig.isMainTheme : null,
+      dist: px != null && line > 0 ? +(((px - line) / line) * 100).toFixed(2) : null,
+      shares: Number(p.shares) || 0,
       note: hit
         ? `实盘持仓现价 ${n2(px)} 已跌破${label} → 立即卖出（${pctTxt(p.pnlPct)}）`
         : `实盘持仓 · ${label} · 现价 ${px != null ? n2(px) : '--'}，距卖出线 ${px != null && line > 0 ? `${n2(((px - line) / line) * 100)}%` : '--'}，跌破即挂单卖出`
@@ -4074,39 +4101,72 @@ function liveOpsView() {
   const items = strat === 'all' ? all : all.filter((it) => it.strategyName === strat);
   const doneMap = readStore(LIVE_OPS_DONE_KEY, {})[bjToday()] || {};
   const need = (it) => LIVE_OP_STATUS[it.status].act && !doneMap[it.key];
-  const pending = all.filter(need).length;
+  const pending = items.filter(need).length;
   const cnt = (list, st) => list.filter((it) => it.status === st && !doneMap[it.key]).length;
   const hot = cnt(items, 'triggered') + cnt(items, 'ready');
   const cap = liveCapacity();
   const names = [...new Set([...systemStrategyNames(), ...all.map((it) => it.strategyName)])].filter(Boolean);
-  const row = (it) => {
+  // 表头点击排序（S.liveOpsSort = { key, dir }）：未指定时保持默认顺序（已触发 > 待挂单 > 预备 > 挂单中 > 撤单）
+  const ST_ORDER = { triggered: 0, ready: 1, prep: 2, holding: 3, cancel: 4 };
+  const SORT_COLS = {
+    name: (it) => it.name || it.code,
+    guide: (it) => (it.side === 'B' ? 0 : 1e6) + (Number(it.price) || 0),
+    reason: (it) => it.note || '',
+    dist: (it) => (it.dist != null ? it.dist : null),
+    bigDate: (it) => it.bigDate || null,
+    shares: (it) => (it.shares != null ? it.shares : null),
+    theme: (it) => (it.theme === true ? 2 : it.theme === false ? 1 : null),
+    status: (it) => (ST_ORDER[it.status] != null ? ST_ORDER[it.status] : 9)
+  };
+  const sortState = S.liveOpsSort || null;
+  const list = [...items];
+  if (sortState && SORT_COLS[sortState.key]) {
+    const get = SORT_COLS[sortState.key];
+    const dir = sortState.dir === -1 ? -1 : 1;
+    list.sort((a, b) => {
+      const x = get(a); const y = get(b);
+      if (x == null || y == null) return x === y ? 0 : (x == null ? 1 : -1);
+      if (typeof x === 'number' && typeof y === 'number') return (x - y) * dir;
+      return String(x).localeCompare(String(y), 'zh') * dir;
+    });
+  }
+  const lh = (key, label) => {
+    const on = !!(sortState && sortState.key === key);
+    return `<th data-los="${key}" title="点击排序，再点切换升/降序">${label}<i class="si${on ? ' on' : ''}">${on ? (sortState.dir === 1 ? '▲' : '▼') : '↕'}</i></th>`;
+  };
+  const rows = list.map((it) => {
     const st = LIVE_OP_STATUS[it.status];
     const done = !!doneMap[it.key];
     const sideTxt = it.side === 'B' ? '买入' : '卖出';
     const isHot = it.status === 'triggered' || it.status === 'ready';
-    const pendingCls = st.act && !done ? `pending${isHot ? '' : ' cool'}` : 'settled';
-    return `<div class="live-op-item ${pendingCls}">
-      <span class="tag ${it.side === 'B' ? 'rd' : 'gn'}">${sideTxt}</span>
-      <div class="live-op-main">
-        <div class="live-op-t"><b>${esc(it.name || it.code)}</b> <span class="live-cd">${esc(String(it.code).toUpperCase())} · ${esc(it.strategyName)}</span>
-          <span class="tag ${st.cls}">${st.text}</span></div>
-        <div class="live-op-d"><b class="num">${n2(it.price)}</b> 价格${sideTxt} · ${esc(it.note)}</div>
-      </div>
-      ${st.act
+    const rowCls = st.act && !done ? `pending${isHot ? '' : ' cool'}` : 'settled';
+    const themeTxt = it.theme === true ? '<span class="tag rd">是</span>'
+      : it.theme === false ? '<span style="color:#7b8da4">否</span>'
+        : '<span style="color:#5b7194">--</span>';
+    return `<tr class="live-op-row ${rowCls}">
+      <td><b>${esc(it.name || it.code)}</b> <span style="color:#6f8199">${esc(String(it.code).toUpperCase())}</span> <span class="tag">${esc(it.strategyName)}</span></td>
+      <td><span class="tag ${it.side === 'B' ? 'rd' : 'gn'}">${sideTxt}</span> <b class="num">${n2(it.price)}</b> <span class="tag ${st.cls}">${st.text}</span></td>
+      <td class="live-op-reason">${esc(it.note)}</td>
+      <td class="num">${it.dist != null ? `${it.dist >= 0 ? '+' : ''}${n2(it.dist)}%` : '--'}</td>
+      <td class="num">${it.bigDate ? esc(it.bigDate) : '--'}</td>
+      <td class="num">${it.shares ? it.shares : '--'}</td>
+      <td>${themeTxt}</td>
+      <td>${st.act
         ? (done ? '<span class="live-op-done">已完成处理</span>'
           : `<button class="btn sm primary live-op-btn" data-live-op-done="${esc(it.key)}">确认已完成操作</button>`)
-        : ''}
-    </div>`;
-  };
-  const group = (title, tip, list, open) => (list.length
-    ? `<details class="live-op-group"${open ? ' open' : ''}>
-        <summary>${title}<b>${list.length}</b><span class="live-op-group-tip">${tip}</span></summary>
-        <div class="live-ops-list">${list.map(row).join('')}</div>
-      </details>` : '');
-  const gBuy = items.filter((it) => it.group === 'buy-action');
-  const gPrep = items.filter((it) => it.group === 'buy-watch');
-  const gSell = items.filter((it) => it.group === 'sell');
-  const sellHit = gSell.filter((it) => it.status === 'triggered').length;
+        : '<span style="color:#5b7194">--</span>'}</td>
+    </tr>`;
+  }).join('');
+  const table = `<div class="st-table-wrap live-ops-tbl"><table class="st-table"><thead><tr>
+      ${lh('name', '标的名称/编码')}
+      ${lh('guide', '挂单买卖指导')}
+      ${lh('reason', '挂单理由')}
+      ${lh('dist', '距离')}
+      ${lh('bigDate', '大阳线日期')}
+      ${lh('shares', '建议股数')}
+      ${lh('theme', '主流概念板块')}
+      ${lh('status', '状态/操作')}
+    </tr></thead><tbody>${rows}</tbody></table></div>`;
   const metaTxt = cap.known
     ? `实盘持仓 ${cap.openCount}/${LIVE_MAX_POS} 只 · 可用资金 ${money(cap.cash)} · 剩余可开仓 ${cap.cap} 只${liveOpsMeta.omitted ? `（另有 ${liveOpsMeta.omitted} 只达标/预备标的因仓位不足未列出）` : ''}${liveOpsMeta.sellMissing ? ` · ${liveOpsMeta.sellMissing} 只实盘持仓未设止损价` : ''}`
     : '实盘账本加载中';
@@ -4114,11 +4174,7 @@ function liveOpsView() {
   let body;
   if (ph === 'pre') body = '<div class="empty">今日 9:25 集合竞价尚未结束，操作提示将在竞价结束后生成（9:25 后立即刷新，盘中每分钟刷新）</div>';
   else if (ph === 'weekend') body = '<div class="empty">今日休市，无操作提示</div>';
-  else if (items.length) body = `
-      ${group('买入 · 出手池达标（挂单待成交）', '按挂单价挂条件单，开盘跌破防守价撤单；已成交的不再提醒', gBuy, true)}
-      ${group('买入 · 接近击球区（预备挂单）', '距击球区 ≤3%，提前把条件单准备好', gPrep, true)}
-      ${group('卖出 · 实盘持仓条件单', '只盯实盘已持有标的，跌破卖出线立即执行', gSell, sellHit > 0)}
-    `;
+  else if (items.length) body = table;
   else body = `<div class="empty">${strat === 'all'
     ? (dlGreenBlock() ? '今日大盘绿盘不开新仓：无买入挂单需求，仅需盯实盘持仓卖出条件单' : '当前无出手池达标/接近击球区标的，实盘也无持仓卖出线')
     : '当前战法筛选下暂无操作提示'}</div>`;
@@ -4126,7 +4182,7 @@ function liveOpsView() {
     <div class="card-h">
       <div><div class="card-t">今日操作提示 ${ready ? `<span class="tag ${hot ? 'rd' : pending ? 'am' : 'gn'}">${pending ? `待处理 ${pending}` : (items.length ? '全部已处理' : '暂无提示')}</span>` : ''}
         ${ready && pending ? `<span class="live-cd">已触发 ${cnt(items, 'triggered')} · 待挂单 ${cnt(items, 'ready')} · 预备 ${cnt(items, 'prep')} · 挂单中 ${cnt(items, 'holding')}</span>` : ''}</div>
-        <div class="card-s">${esc(metaTxt)}。买入＝出手池达标/接近击球区（与挂单提醒同源），卖出＝仅实盘持仓；确认完成后自动写入下方实盘账本。9:25 竞价后立即刷新、盘中每分钟刷新${liveOpsAt ? ` · 更新 ${esc(bjHm(liveOpsAt))}` : ''}</div></div>
+        <div class="card-s">${esc(metaTxt)}。买入＝出手池达标/接近击球区（与挂单提醒同源），卖出＝仅实盘持仓；点击表头可排序；确认完成后自动写入下方实盘账本。9:25 竞价后立即刷新、盘中每分钟刷新${liveOpsAt ? ` · 更新 ${esc(bjHm(liveOpsAt))}` : ''}</div></div>
       <select class="trade-sel" data-live-ops-strategy aria-label="按战法筛选">
         <option value="all"${strat === 'all' ? ' selected' : ''}>全部战法</option>
         ${names.map((n) => `<option value="${esc(n)}"${strat === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}
