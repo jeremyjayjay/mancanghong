@@ -3803,33 +3803,54 @@ $('#refreshBtn').addEventListener('click', doRefresh);
 
 setInterval(countdown, 1000);
 
-// 盘中 30 秒轮询（不低于 5 分钟刷新要求）：数据更新后自动重绘，卖出点变化触发弹窗高亮；盘后/休市不自动轮询，仅首次加载 + 手动刷新
+// 30 秒轮询：采集状态与倒计时每次都取（避免盘前/休市打开页面时「采集中」横幅永久卡住）；
+// 行情细节仅在交易时段拉取，数据更新后自动重绘
 setInterval(async () => {
-  const trading = !!(S.meta && S.meta.strategyScan && S.meta.strategyScan.trading);
-  if (!trading) return; // 盘后/休市不自动轮询
   try {
-    const [meta, sig, strat, dragon] = await Promise.all([api('/api/meta'), api('/api/signals'), api('/api/strategies'), api('/api/dragon')]);
+    const meta = await api('/api/meta');
+    const prevRefreshing = !!(S.meta && S.meta.refreshing);
     const changed = meta.updatedAt !== S.lastUpdated;
     S.meta = meta;
     renderTop();
     countdown();
-    if (dragon && dragon.theme && (!S.dragonTheme || dragon.theme.updatedAt !== S.dragonTheme.updatedAt)) {
-      S.dragonTheme = dragon.theme;
-      S.dragonPool = dragon.pool || S.dragonPool;
-      renderPulseTheme();
-      if (S.view === 'sentiment' || S.view === 'dragon') render();
-    }
-    if (sig.scannedAt && sig.scannedAt !== S.signalsUpdatedAt && !S.loading) {
-      S.signals = sig.items || [];
-      S.strategies = strat.items || [];
-      S.signalsUpdatedAt = sig.scannedAt;
-      if (S.view === 'strategy' || S.view === 'overview') render();
+    if (meta.strategyScan && meta.strategyScan.trading) {
+      const [sig, strat, dragon] = await Promise.all([api('/api/signals'), api('/api/strategies'), api('/api/dragon')]);
+      if (dragon && dragon.theme && (!S.dragonTheme || dragon.theme.updatedAt !== S.dragonTheme.updatedAt)) {
+        S.dragonTheme = dragon.theme;
+        S.dragonPool = dragon.pool || S.dragonPool;
+        renderPulseTheme();
+        if (S.view === 'sentiment' || S.view === 'dragon') render();
+      }
+      if (sig.scannedAt && sig.scannedAt !== S.signalsUpdatedAt && !S.loading) {
+        S.signals = sig.items || [];
+        S.strategies = strat.items || [];
+        S.signalsUpdatedAt = sig.scannedAt;
+        if (S.view === 'strategy' || S.view === 'overview') render();
+      }
     }
     if (changed && !S.loading) await loadAll(true);
+    else if (prevRefreshing && !meta.refreshing && !S.loading) render(); // 采集结束 → 清掉「正在采集」横幅
   } catch (err) {
     // 轮询失败静默处理
   }
 }, 30000);
+
+// 采集进行中：每 5 秒只轮询 meta，采集一结束就清掉「正在采集」横幅（冷启动首轮全量扫描较慢）
+setInterval(async () => {
+  if (!(S.meta && S.meta.refreshing) || S.loading) return;
+  try {
+    const meta = await api('/api/meta');
+    S.meta = meta;
+    renderTop();
+    countdown();
+    if (!meta.refreshing) {
+      if (meta.updatedAt !== S.lastUpdated) await loadAll(true);
+      else render();
+    }
+  } catch (err) {
+    // 轮询失败静默处理
+  }
+}, 5000);
 
 const initialView = location.hash.replace('#', '');
 if (NAV.some((n) => n.id === initialView)) S.view = initialView;
