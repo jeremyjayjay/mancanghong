@@ -9,7 +9,7 @@
 //      C1 折中口径（breakIntradayPct，默认 7%）：盘中跌破防守线「超过 7%」立即触发卖出，不等收盘；
 //      未达 7% 的浅破位仍按收盘确认（收盘收回继续持有、收盘未收回才卖），避免把假破位全砍在最低点。
 //   ② 小亏止损：盘中最低价触及成本 ×(1+stopPct)（舍不得亏小钱就会亏大钱）
-//      仅非三阴战法适用；涨停回调战法不设小亏止损（只按 ① 破位 / ③ 移动止盈 / ④ 10日线 / ⑤ 时间）
+//      仅非三阴战法适用；涨停回调战法不设小亏止损（只按 ① 破位 / ③ 移动止盈 / ④ 时间）
 //   ③ 移动止盈：只有持仓已产生浮盈才谈止盈——理论最高浮盈 = 买入后已收盘K线中「收盘价高于成本」
 //      的那些K线的最高价区间（盘中冲高但收跌不算盈利）；当日最高价需收盘确认，不含当日。
 //      从未盈利或浮盈未达启用门槛（trailMinPct，默认 6%）时不设止盈线，避免小赚被洗出，
@@ -19,10 +19,7 @@
 //      深低开（开盘较昨收低开 ≥5%，含开盘跌停）盘中翘板后收盘仍未收复止盈线 → 无条件卖出（翘板打开即可成交，不看阴阳形态）；
 //      浅低开高走（从低往高、爬升未及线）无回落动作 → 不卖，多持有一天按新峰值观察；
 //      无已收盘K线可用（买入次日）时不设线（维持 ①②⑤ 原止损方式）
-//   ④ 10日线止盈（收盘判定）：浮盈期间（最高理论值已刷新），连续 2 日收盘跌破 10 日线
-//      （trailMaConfirmDays=2，过滤单日假摔）→ 提前止盈离场（按收盘价成交），不用等 70% 回撤条件；
-//      买入后从未站上 10 日线（无下穿动作）不触发；MA10 数据不足 10 根时不判定
-//   ⑤ 时间止损：持有 maxHoldDays（默认 10）个交易日收盘仍未盈利（收盘判定，按收盘价成交）
+//   ④ 时间止损：持有 maxHoldDays（默认 10）个交易日收盘仍未盈利（收盘判定，按收盘价成交）
 // 跌停顺延（结合实际）：全天封死跌停（跌幅 ≥9.8% 且开盘即跌停、盘中最高价 = 跌停价，从未打开）时卖不出去 →
 //   卖出信号成立但当日不成交，保留卖出意图顺延至下一交易日：开盘未跌停按开盘价成交、
 //   开盘跌停但盘中打开按跌停价成交、全天封死则继续顺延（不重新判定条件，避免信号丢失）
@@ -51,8 +48,7 @@ const TRADE_RULES = {
   breakIntradayPct: 7, // ① 破位止损 C1 折中阈值：盘中跌破防守线超过该幅度即触发卖出，未达则仍按收盘确认
   maxHoldDays: 10,    // ④ 时间止损：持有 N 日收盘仍未盈利
   trailPct: 0.85,     // ③ 移动止盈基础档（浮盈<10%）：止盈线 = 成本 + 峰值浮盈 × 85%；浮盈 10~30% 用 0.92、>30% 用 0.98（越涨越紧）
-  trailMinPct: 4,     // ③ 移动止盈启用门槛：理论浮盈达到该值后才设止盈线
-  trailMaConfirmDays: 2 // ④ 10日线止盈确认天数：连续 2 日收盘在 10 日线下方才卖，过滤单日假摔
+  trailMinPct: 4      // ③ 移动止盈启用门槛：理论浮盈达到该值后才设止盈线
 };
 
 const EXIT_TEXT = {
@@ -60,7 +56,6 @@ const EXIT_TEXT = {
   boardBreak: '破首板止损',
   stop: '小亏止损',
   trailStop: '移动止盈',
-  trailMa: '10日线止盈',
   time: '时间止损',
   nextOpen: '次日高开卖出',
   nextRed: '次日翻红卖出',
@@ -84,13 +79,6 @@ function signalGrade(rows, t, bodyOverride) {
   const strong = bodyPct >= 5 && (volX == null || volX <= 1.5);
   return { grade: strong ? 'strong' : 'weak', sigBody: bodyPct, sigVolX: volX };
 }
-const maAt = (rows, idx, n) => {
-  if (idx + 1 < n) return null;
-  let s = 0;
-  for (let k = idx - n + 1; k <= idx; k++) s += rows[k].close;
-  return s / n;
-};
-
 // 动态止盈比例（越涨越紧）：浮盈越大、止盈线越贴近当前价，优先保住到手利润而非赌继续翻倍。
 // 回测验证：<10% 用基础档 trailPct、10~30% 用 0.92、>30% 用 0.98，训练/验证两期一致改善。
 function trailPctFor(peakPct, R) {
@@ -128,7 +116,7 @@ function deferredFillPrice(rows, k) {
 function checkExitDay(rows, k, tr, R, histHigh) {
   const day = rows[k];
   // 盘中跳过「当天」的卖出判定：本引擎的全部卖出条件都以收盘价确认（冲高回落/线下收阴/破位未收复/
-  // 10日线/时间止损）。用未收定的当日K线提前判定，会随盘中价格来回翻转（已平仓又变回持仓），
+  // 时间止损）。用未收定的当日K线提前判定，会随盘中价格来回翻转（已平仓又变回持仓），
   // 因此当天未收盘时只更新止盈线、不产生卖出结论，收盘后K线定型再确认。
   if (R.skipSellDate && day.date === R.skipSellDate) return null;
   const cands = [];
@@ -188,19 +176,7 @@ function checkExitDay(rows, k, tr, R, histHigh) {
     tr.exitPrice = +Number(fill).toFixed(2);
     return hit.exit;
   }
-  // ④ 10日线止盈（收盘判定）：浮盈期间，前一日收盘仍站在 10 日线上、当日收盘跌破 10 日线 → 提前离场
-  if (tr.peakPct > 0 && k >= 10) {
-    const ma = maAt(rows, k, 10);
-    const prevMa = maAt(rows, k - 1, 10);
-    const belowNow = ma != null && prevMa != null && day.close < ma;
-    // 1 日确认：前一日仍在线上、当日跌破（下穿动作）；2 日确认：连续两日收盘在 10 日线下方
-    const confirmed = (R.trailMaConfirmDays || 1) >= 2 ? (belowNow && rows[k - 1].close < prevMa) : (belowNow && rows[k - 1].close >= prevMa);
-    if (confirmed) {
-      tr.exitPrice = day.close;
-      return 'trailMa';
-    }
-  }
-  // ⑤ 时间止损：持有 N 日收盘仍亏（收盘判定，按收盘价成交）
+  // ④ 时间止损：持有 N 日收盘仍亏（收盘判定，按收盘价成交）
   const chg = pctChg(day.close, tr.buyPrice);
   if (k - tr.buyIdx >= R.maxHoldDays && chg < 0) {
     tr.exitPrice = day.close;
@@ -239,10 +215,6 @@ function exitDetail(rows, idx, tr, R) {
       const shape = fell ? '盘中冲高后回落跌破' : deepGap ? '深低开（≥5%，含开盘跌停）盘中翘板后仍未收复' : '跳空低开低走跌破';
       return `最高理论浮盈（已收盘K线最高点）曾达 +${tr.peakPct}%，${shape}止盈线 ${f(tr.trailLine)}（成本 + 理论浮盈 × ${Math.round(trailPctFor(tr.peakPct, R) * 100)}%，随峰值只升不降）→ 盘中条件单触发，按 ${f(tr.sellPrice)} 成交${got != null ? `（锁定利润 ${got >= 0 ? '+' : ''}${got}%）` : ''}；浅低开高走形态不触发，多持有一天按新峰值观察；深低开（≥5%）收盘未收复止盈线则无条件离场`;
     }
-    case 'trailMa': {
-      const ma = maAt(rows, idx, 10);
-      return `浮盈期间（最高理论值 +${tr.peakPct}%）连续 2 日收盘跌破 10 日线，当日收 ${f(day.close)}、10 日线 ${ma != null ? f(ma) : '--'}（前一日收盘同样在 10 日线下方，连续两日确认、非单日假摔）→ 不等 70% 回撤提前止盈，按收盘价 ${f(tr.sellPrice)} 卖出${got != null ? `（锁定利润 ${got >= 0 ? '+' : ''}${got}%）` : ''}`;
-    }
     case 'time':
       return `已持有 ${idx - tr.buyIdx} 个交易日，收盘仍亏 ${chg}% → 时间止损，按收盘价 ${f(tr.sellPrice)} 卖出换仓`;
     case 'nextOpen':
@@ -280,7 +252,7 @@ function exitNextDay(rows, u, tr) {
 function simulateTrades(rows, p, R, meta) {
   const trades = [];
   let skippedHigh = 0;
-  R = { ...R, stopPct: null }; // 涨停回调战法：已去除小亏止损（只按破位 / 移动止盈 / 10日线 / 时间）
+  R = { ...R, stopPct: null }; // 涨停回调战法：已去除小亏止损（只按破位 / 移动止盈 / 时间）
   const n = rows.length;
   const sd = p.shadeDays || 2;
   const lookback = p.lookbackDays || 10;
