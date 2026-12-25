@@ -1716,7 +1716,7 @@ function tradesView() {
     skip: (a) => (a.skipped ? (a.skipped.full || 0) + (a.skipped.cash || 0) + (a.skipped.dup || 0) : 0)
   };
   const OPEN_COLS = {
-    name: (x) => x.name, big: (x) => x.bigDate, buy: (x) => x.buyDate, grade: (x) => (x.grade === 'weak' ? 1 : 0), price: (x) => x.buyPrice,
+    name: (x) => x.name, big: (x) => x.bigDate, buy: (x) => x.buyDate, last: (x) => (x.marketPrice != null ? Number(x.marketPrice) : null), price: (x) => x.buyPrice,
     sh: (x) => x.shares, cost: (x) => x.cost, low: (x) => x.actionLow, hold: (x) => x.holdDays, pnl: (x) => x.pnlPct
   };
   const CLOSED_COLS = {
@@ -1728,6 +1728,13 @@ function tradesView() {
   const gradeTag = (x) => x.grade
     ? '<span class="tag rd" title="仓位统一满仓（单只 ≤ 当日权益 10%）">满仓</span>'
     : '<span style="color:#6d809b">--</span>';
+  // 原「信号」列内容（仓位口径 / 买入成交方式 / 买入理由）收进标的格右上角信号点，悬停看完整说明
+  const openSigDot = (x) => {
+    const items = [{ cls: x.grade ? 'rd' : '', text: `信号：${x.grade ? '满仓（仓位统一满仓，单只 ≤ 当日权益 10%）' : '无分级'}` }];
+    if (x.buyMode && BUY_MODE_LABEL[x.buyMode]) items.push({ cls: x.buyMode === 'zone' ? 'am' : 'gn', text: `买入方式：${BUY_MODE_LABEL[x.buyMode]}` });
+    items.push({ cls: 'cy', text: `买入理由：由${buyCondName(x)}条件触发，触发价${n2(x.buyPrice)}（悬停本行可看完整理由）` });
+    return padSigHtml(items);
+  };
   const sortedBy = (list, tid, cols) => {
     const s = S.tradeSort[tid];
     if (!s || !cols[s.key]) return list;
@@ -1845,18 +1852,18 @@ function tradesView() {
   </details></div>
   <div class="card mt">
     <div class="card-h"><div><div class="card-t">当前持仓（${open.length}）</div><div class="card-s">未触发任何卖出条件 · 点击行查看K线（B 买入点 / S 卖出点）</div></div></div>
-    <table class="src-table"><thead><tr>${sth('open', 'name', '股票')}${sth('open', 'big', '参考大阳')}${sth('open', 'buy', '买入日')}${sth('open', 'grade', '信号')}${sth('open', 'price', '买入价')}${sth('open', 'sh', '股数')}${sth('open', 'cost', '成本')}${sth('open', 'low', '出手阳底')}${sth('open', 'hold', '持有')}${sth('open', 'pnl', '浮盈亏')}</tr></thead><tbody>
+    <table class="src-table"><thead><tr>${sth('open', 'name', '股票')}${sth('open', 'big', '参考大阳')}${sth('open', 'buy', '买入日')}${sth('open', 'last', '最新价')}${sth('open', 'price', '买入价')}${sth('open', 'sh', '股数')}${sth('open', 'cost', '成本')}${sth('open', 'low', '出手阳底')}${sth('open', 'hold', '持有')}${sth('open', 'pnl', '浮盈亏')}</tr></thead><tbody>
       ${openSorted.map((x) => `<tr class="clickable" data-stock="${esc(x.code)}" data-name="${esc(x.name)}" data-big-date="${esc(x.bigDate)}" data-strategy="${esc(x.strategyName || '')}" data-trade-marks="1" data-stop="${esc(JSON.stringify(stopLinesFrom(x) || []))}" title="${esc(`买入理由：由${buyCondName(x)}条件触发，触发价${n2(x.buyPrice)}${x.buyReason ? '｜' + x.buyReason : ''}`)}">
-        <td><b>${esc(x.name)}</b> <span style="color:#6d809b;font-size:12px">${esc(x.code)}</span></td>
+        <td class="og-name"><b>${esc(x.name)}</b> <span style="color:#6d809b;font-size:12px">${esc(x.code)}</span>${openSigDot(x)}</td>
         <td>${esc(x.bigDate)}</td>
         <td>${esc(x.buyDate)}</td>
-        <td>${gradeTag(x)}</td>
+        <td class="num ${x.marketPrice != null ? cls(x.pnlPct) : ''}" data-quote-code="${esc(x.code)}" data-quote-buy="${n2(x.buyPrice)}" data-quote-shares="${x.shares}">${x.marketPrice != null ? n2(x.marketPrice) : '--'}</td>
         <td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
         <td class="num">${x.shares}</td>
         <td class="num">¥${n2(x.cost)}</td>
         <td class="num">${n2(x.actionLow)}</td>
         <td class="num">${x.holdDays} 日</td>
-        <td class="num ${cls(x.pnlPct)}">${pctTxt(x.pnlPct)} · ${pnlTxt(x.pnl)}</td>
+        <td class="num ${cls(x.pnlPct)}" data-pnl-cell="1">${pctTxt(x.pnlPct)} · ${pnlTxt(x.pnl)}</td>
       </tr>`).join('') || '<tr><td colspan="10" class="empty">当前空仓，等待下一个出手信号</td></tr>'}
     </tbody></table>
   </div>
@@ -1995,6 +2002,8 @@ function render() {
   const topStack = document.querySelector('.top-stack');
   if (topStack) topStack.hidden = S.view !== 'overview';
   if (S.view === 'strategy') loadMiniCharts().catch(() => {});
+  // 进入实盘交易页时立刻取一次实时报价，避免首屏沿用上一轮采集的现价
+  if (S.view === 'trades') refreshOpenQuotes().catch(() => {});
   if (S.poolFocus && S.view === 'strategy') {
     const el = document.getElementById('poolSection');
     if (el) {
@@ -2355,6 +2364,41 @@ function markAllAlertsRead() {
   renderAlertPanel();
 }
 
+// 当前持仓「最新价」盘中每分钟原地刷新：按标的一次批量取实时报价，不缓存、不重建整页
+async function refreshOpenQuotes() {
+  const cells = [...document.querySelectorAll('#view td[data-quote-code]')];
+  if (!cells.length) return 0;
+  const codes = [...new Set(cells.map((c) => String(c.dataset.quoteCode || '').toLowerCase()).filter(Boolean))];
+  if (!codes.length) return 0;
+  const r = await api(`/api/quotes?codes=${encodeURIComponent(codes.join(','))}&_=${Date.now()}`);
+  const quotes = (r && r.quotes) || {};
+  let updated = 0;
+  for (const cell of cells) {
+    const q = quotes[String(cell.dataset.quoteCode || '').toLowerCase()];
+    if (!q || !(q.price > 0)) continue;
+    const price = Number(q.price);
+    const buy = Number(cell.dataset.quoteBuy) || 0;
+    const shares = Number(cell.dataset.quoteShares) || 0;
+    const pct = buy > 0 ? ((price - buy) / buy) * 100 : null;
+    cell.textContent = n2(price);
+    cell.classList.remove('up', 'down', 'flat');
+    if (pct != null) cell.classList.add(cls(pct));
+    const ts = String(q.ts || '');
+    const clock = ts.length >= 14 ? `${ts.slice(8, 10)}:${ts.slice(10, 12)}:${ts.slice(12, 14)}` : '';
+    cell.title = `最新价 ${n2(price)}${pct != null ? ` · 较买入价 ${pct >= 0 ? '+' : ''}${n2(pct)}%` : ''}${clock ? ` · 行情时间 ${clock}` : ''}`;
+    const tr = cell.closest('tr');
+    const pnlCell = tr && tr.querySelector('td[data-pnl-cell]');
+    if (pnlCell && pct != null && shares > 0) {
+      const pnl = +(shares * (price - buy)).toFixed(2);
+      pnlCell.textContent = `${pctTxt(pct)} · ${pnl >= 0 ? '+' : ''}¥${n2(pnl)}`;
+      pnlCell.classList.remove('up', 'down', 'flat');
+      pnlCell.classList.add(cls(pct));
+    }
+    updated++;
+  }
+  return updated;
+}
+
 // 盘中 1 分钟刷新提醒数据；盘后每 5 分钟刷新一次
 async function refreshAlerts() {
   try {
@@ -2381,6 +2425,8 @@ async function refreshAlerts() {
       const pad = document.getElementById('orderPad');
       if (pad && !S.loading) pad.outerHTML = orderPadView();
     }
+    // 当前持仓最新价：与挂单卡片同一 1 分钟节拍原地刷新，不缓存旧价
+    if (!S.loading && S.view === 'trades') refreshOpenQuotes().catch(() => {});
   } catch (err) { /* 轮询失败静默 */ }
 }
 

@@ -20,7 +20,7 @@ const { start, manualRefresh, STRATEGY_DEFS } = require('./src/pipeline');
 const { stockDetail, fetchMinuteEastmoney } = require('./src/sources/detail');
 const { getPulse } = require('./src/sources/pulse');
 const { miniKlines } = require('./src/sources/board');
-const { fetchKlineSina, fetchMinuteKline, fetchMinuteKlineEastmoney, fetchTodayMinute } = require('./src/sources/market');
+const { fetchQuotes, fetchKlineSina, fetchMinuteKline, fetchMinuteKlineEastmoney, fetchTodayMinute } = require('./src/sources/market');
 const { state } = require('./src/store');
 const live = require('./src/live');
 const simreview = require('./src/simreview');
@@ -202,6 +202,26 @@ async function handleApi(req, res, url) {
     const ranges = { ...(t.accountsByRange || {}) };
     delete ranges.all;
     return sendJson(res, 200, { ...t, accountsByRange: ranges });
+  }
+  // 实时报价（不落库、不缓存）：给「当前持仓」最新价列提供盘中每分钟刷新用的鲜价
+  if (req.method === 'GET' && p === '/api/quotes') {
+    const codes = String(url.searchParams.get('codes') || '')
+      .split(',')
+      .map((c) => c.trim().toLowerCase())
+      .filter((c) => /^(sh|sz|bj)\d{6}$/.test(c));
+    const uniq = [...new Set(codes)].slice(0, 80);
+    if (!uniq.length) return sendJson(res, 200, { quotes: {}, at: Date.now() });
+    try {
+      const map = await fetchQuotes(uniq);
+      const quotes = {};
+      for (const [code, q] of map) {
+        if (!q || !(q.price > 0)) continue;
+        quotes[code] = { price: q.price, prevClose: q.prevClose, changePct: q.changePct, ts: q.ts || '', quoteDate: q.quoteDate || '' };
+      }
+      return sendJson(res, 200, { quotes, at: Date.now() });
+    } catch (err) {
+      return sendJson(res, 502, { error: `实时报价获取失败：${err.message}` });
+    }
   }
   if (req.method === 'GET' && p === '/api/live') {
     return sendJson(res, 200, await live.snapshot());

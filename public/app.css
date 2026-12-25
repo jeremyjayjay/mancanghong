@@ -859,6 +859,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .order-pad-h .trade-sel{padding:4px 9px;font-size:12.5px;color:#d7e2ef;background:#0a1421;border:1px solid #1e2b40;border-radius:8px;outline:none;cursor:pointer}
 .order-pad-h .trade-sel:hover{border-color:#2f4463}
 .st-table td.og-name{position:relative;padding-right:26px}
+.src-table td.og-name{position:relative;padding-right:40px}
 .og-name-t{display:inline-flex;align-items:baseline;gap:5px}
 .og-name-t .og-code{color:#6f8199;font-size:12px}
 .og-sig{position:absolute;top:5px;right:6px;min-width:15px;height:15px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;line-height:1;font-weight:600;border-radius:8px;background:#16233a;color:#8fa3bd;border:1px solid #22334d;cursor:help;user-select:none}
