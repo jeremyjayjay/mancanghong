@@ -248,7 +248,7 @@ function orderPadView() {
     title: `${x.name} · 买入挂单`,
     lines: [
       { price: Number(x.zonePx), color: '#22d3ee', label: '买入·击球区', reason: '价格回落触及击球区（大阳线最低价 +2%）→ 挂单买入' },
-      { price: Number(x.defense || x.bigLow || x.actionLow || x.zonePx), color: '#fb7185', label: '防守·破位止损', reason: '收盘跌破大阳线最低价且未收回 → 卖出（止损幅度约 2%）' }
+      { price: Number(x.defense || x.bigLow || x.actionLow || x.zonePx), color: '#fb7185', label: '防守·破位止损', reason: '盘中跌破大阳线最低价超过 7% → 条件单当场卖出；未达 7% 则收盘跌破且未收回 → 卖出' }
     ],
     reasons: [
       { side: 'B', cond: buyCondName(x), price: Number(x.zonePx), detail: (x.reason || []).map(String).join('；') || '价格回落触及击球区（大阳线最低价 +2%）→ 挂单买入' }
@@ -259,7 +259,7 @@ function orderPadView() {
     const cond = mode === 'trail' ? '移动止盈' : '破位止损';
     const detail = mode === 'trail'
       ? `最高理论浮盈 +${x.peakPct != null ? x.peakPct : '--'}% → 动态止盈线（越涨越紧：浮盈 <10% 回吐 15%、10~30% 回吐 8%、>30% 回吐 2%，随峰值只升不降）；盘中跌破该线且收盘未收复 → 卖出锁利`
-      : `大阳线最低价 ${n2(x.actionLow)} 作为防守位：收盘跌破且未收回 → 买入手法被证伪，卖出止损（不是击球区价）`;
+      : `大阳线最低价 ${n2(x.actionLow)} 作为防守位：盘中跌破该线超过 7%（即跌破 ${n2((Number(x.actionLow) || 0) * 0.93)}）→ 条件单当场卖出；未达 7% 则收盘跌破且未收回 → 买入手法被证伪，卖出止损（不是击球区价）`;
     return JSON.stringify({
       code: x.code,
       title: `${x.name} · 卖出挂单`,
@@ -273,7 +273,7 @@ function orderPadView() {
         }] : [])
       ],
       reasons: [
-        { side: 'S', cond, price: line != null ? Number(line) : (x.actionLow != null ? Number(x.actionLow) : null), detail: line != null ? detail : '收盘跌破防守位且未收回 → 次日开盘卖出' },
+        { side: 'S', cond, price: line != null ? Number(line) : (x.actionLow != null ? Number(x.actionLow) : null), detail: line != null ? detail : '盘中跌破防守位超过 7% → 当场卖出；未达 7% 收盘跌破且未收回 → 次日开盘卖出' },
         { side: 'B', cond: buyCondName(x), price: Number(x.buyPrice), detail: '' }
       ],
       reason: ''
@@ -1847,7 +1847,7 @@ function tradesView() {
       <div class="row"><span class="tag vi">③ 低开低走</span><div style="flex:1">次日低开且 10:00 前未翻红（最高价未回到成本上方）→ <b>10:00 前无条件清仓</b>，按开盘价成交</div></div>
       <div class="row"><span class="tag">口径</span><div style="flex:1">短线套利，买入后最多持有 1 个交易日（次日必卖），不参与移动止盈 / 10 日线 / 时间止损体系；日 K 无法还原分时，用开盘价与盘中最高价近似 10:00 前的走势；次日封死跌停卖不出去 → 顺延至下一交易日能卖出时按开盘价成交；收益已计入佣金万 1（买卖双边，单笔最低 5 元）与印花税千 0.5（卖出）</div></div>
       ` : `
-      <div class="row"><span class="tag gn">① 破位</span><div style="flex:1">盘中最低价跌破出手阳线最低价 → 收盘确认：收盘站回最低价上方（含低开后拉回）继续持有；收盘仍未收回才按破位止损卖出</div></div>
+      <div class="row"><span class="tag gn">① 破位</span><div style="flex:1"><b>防守线＝出手阳线最低价</b>：盘中跌破超过 ${R.breakIntradayPct != null ? R.breakIntradayPct : 7}% → 条件单当场卖出（跳空低开按开盘价成交），不等收盘；未达 ${R.breakIntradayPct != null ? R.breakIntradayPct : 7}% 的浅破位仍走收盘确认：收盘站回最低价上方（含低开后拉回）继续持有，收盘仍未收回才卖出</div></div>
       <div class="row"><span class="tag gn">② 小亏</span><div style="flex:1">${stratId === 'sanyin' ? '<b>涨停回调战法已去除本项</b>：不设小亏止损，未盈利时只按 ① 破位（出手阳线最低价）持有，直到破位或时间止损' : `盘中触及成本 ${R.stopPct != null ? R.stopPct : -5}% → 盘中触发立即止损（舍不得亏小钱就会亏大钱）；涨停回调战法不设本项`}</div></div>
       <div class="row"><span class="tag am">③ 移动止盈</span><div style="flex:1"><b>只有持仓已产生浮盈才谈止盈</b>：理论最高浮盈 = 买入后<b>收盘价高于成本</b>的已收盘 K 线的最高点（盘中冲高但收跌不算盈利；当日最高价需收盘确认，不含当日）→ 浮盈达到 ${R.trailMinPct != null ? R.trailMinPct : 6}% 后才启用，止盈线 = 成本 + 理论浮盈 × ${R.trailPct != null ? Math.round(R.trailPct * 100) : 70}%（随峰值抬高、只升不降）；浮盈未达门槛时不设止盈线，避免小赚被洗出（未盈利时按破位止损；非涨停回调战法另有小亏 -5%）；冲高回落或跳空低开低走跌破止盈线才卖出，低开高走不触发</div></div>
       <div class="row"><span class="tag cy">④ 10日线</span><div style="flex:1">浮盈期间（最高理论值已刷新），<b>连续 2 日收盘跌破 10 日线</b>（过滤单日假摔）→ 收盘价提前止盈离场，不用等 70% 回撤；买入后从未站上 10 日线（无下穿动作）不触发</div></div>
@@ -2856,12 +2856,12 @@ function stopLinesFrom(x) {
   const isSanyin = !x.strategyId || x.strategyId === 'sanyin';
   if (isSanyin) {
     return [
-      { price: +low.toFixed(2), color: '#fb7185', label: '破位止损', strategy, reason: `收盘跌破大阳线最低价 ${n2(low)} 且未收回 → 击球区失守、手法被证伪，条件单触发卖出（买入价约 ${buy != null ? n2(buy) : '--'}，止损幅度约 2%）；涨停回调战法不设小亏止损` }
+      { price: +low.toFixed(2), color: '#fb7185', label: '破位止损', strategy, reason: `防守线＝大阳线最低价 ${n2(low)}：盘中跌破超过 7%（即跌破 ${n2(low * 0.93)}）→ 条件单当场卖出，跳空低开按开盘价成交；未达 7% 则收盘跌破且未收回 → 击球区失守、手法被证伪，条件单触发卖出（买入价约 ${buy != null ? n2(buy) : '--'}）；涨停回调战法不设小亏止损` }
     ];
   }
   const small = +(buy * (1 + R.stopPct / 100)).toFixed(2);
   return [
-    { price: +low.toFixed(2), color: '#fb7185', label: '破位止损', strategy, reason: `盘中最低价跌破出手阳线最低价 ${n2(low)} → 手法被证伪，条件单盘中触发卖出（跳空低开按开盘价成交）` },
+    { price: +low.toFixed(2), color: '#fb7185', label: '破位止损', strategy, reason: `盘中最低价跌破出手阳线最低价 ${n2(low)}：跌破超过 7%（即跌破 ${n2(low * 0.93)}）→ 条件单当场卖出，跳空低开按开盘价成交；未达 7% 则收盘确认后卖出` },
     { price: small, color: '#34d399', label: '小亏止损', strategy, reason: `盘中触及 ${R.stopPct}% 止损价 ${n2(small)} → 舍不得亏小钱就会亏大钱，条件单盘中触发立即止损` }
   ];
 }
@@ -2943,7 +2943,14 @@ const markSellSummary = (m, cond) => {
   }
   if (m.exit === 'trailMa') return `连续 2 日收盘跌破 10 日线 → 按 ${px} 提前止盈`;
   if (m.exit === 'time') return `持有 ${m.holdDays != null ? m.holdDays : '满'} 日仍未盈利 → 时间止损，按 ${px} 卖出`;
-  if (m.exit === 'break') return (m.actionLow != null ? `收盘跌破防守位 ${n2(m.actionLow)} 未收回` : '收盘跌破防守位未收回') + ` → 按 ${px} 止损`;
+  if (m.exit === 'break') {
+    const line = m.actionLow != null ? Number(m.actionLow) : null;
+    const trig = line != null ? +(line * 0.93).toFixed(2) : null;
+    if (line != null && m.sellPrice != null && Number(m.sellPrice) <= trig) {
+      return `盘中跌破防守位 ${n2(line)} 超过 7%（触发价 ${n2(trig)}）→ 条件单盘中触发，按 ${px} 止损`;
+    }
+    return (line != null ? `防守位 ${n2(line)} 未跌破 7%，收盘仍未收回` : '收盘跌破防守位未收回') + ` → 按 ${px} 止损`;
+  }
   if (m.exit === 'boardBreak') return (m.actionLow != null ? `收盘跌破首板最低价 ${n2(m.actionLow)}` : '收盘跌破首板最低价') + ` → 按 ${px} 止损`;
   if (m.exit === 'stop') return `盘中触及小亏止损线 → 按 ${px} 止损`;
   const seg = markTriggerSeg(m.reason);

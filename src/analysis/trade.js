@@ -6,6 +6,8 @@
 //   小亏必须立即认输，绝不把小亏拖成大亏；一旦上涨，止损线随利润逐步抬高，跌回去就落袋。
 // 规则（止损/止盈盘中触发，成交价为动态触发价）：
 //   ① 破位止损：盘中最低价跌破出手阳线最低价（买入手法被证伪，最优先）
+//      C1 折中口径（breakIntradayPct，默认 7%）：盘中跌破防守线「超过 7%」立即触发卖出，不等收盘；
+//      未达 7% 的浅破位仍按收盘确认（收盘收回继续持有、收盘未收回才卖），避免把假破位全砍在最低点。
 //   ② 小亏止损：盘中最低价触及成本 ×(1+stopPct)（舍不得亏小钱就会亏大钱）
 //      仅非三阴战法适用；涨停回调战法不设小亏止损（只按 ① 破位 / ③ 移动止盈 / ④ 10日线 / ⑤ 时间）
 //   ③ 移动止盈：只有持仓已产生浮盈才谈止盈——理论最高浮盈 = 买入后已收盘K线中「收盘价高于成本」
@@ -26,7 +28,8 @@
 //   开盘跌停但盘中打开按跌停价成交、全天封死则继续顺延（不重新判定条件，避免信号丢失）
 //   卖出（条件单盘中触发，按动态价格成交）：破位止损、小亏止损、移动止盈在盘中被跌破/触及即成交
 //     成交价：盘中曾高于触发价 → 按触发价成交；全日在触发价下方（跳空低开）→ 按开盘价成交；
-//     破位止损用「收盘是否收回」近似 10:00 收复：盘中跌破但收盘站回买入日最低价上方 → 继续持有；
+//     破位止损：跌破防守线超过 7%（C1）→ 盘中即时成交；未达 7% 用「收盘是否收回」近似 10:00 收复：
+//     盘中跌破但收盘站回买入日最低价上方 → 继续持有；跳空低开（开盘已在触发价下方）按开盘价成交；
 //   时间止损为收盘判定，按当日收盘价成交
 // 买入：出手信号日收盘价买入，每笔固定 capital 元（100 股整数倍）；已计入佣金与印花税。
 
@@ -45,6 +48,7 @@ const sellProceeds = (shares, price) => { const amt = shares * price; return amt
 const TRADE_RULES = {
   capital: 10000,     // 每笔固定仓位（元）
   stopPct: -5,        // ② 小亏止损：盘中触及 -5% 即触发
+  breakIntradayPct: 7, // ① 破位止损 C1 折中阈值：盘中跌破防守线超过该幅度即触发卖出，未达则仍按收盘确认
   maxHoldDays: 10,    // ④ 时间止损：持有 N 日收盘仍未盈利
   trailPct: 0.85,     // ③ 移动止盈基础档（浮盈<10%）：止盈线 = 成本 + 峰值浮盈 × 85%；浮盈 10~30% 用 0.92、>30% 用 0.98（越涨越紧）
   trailMinPct: 4,     // ③ 移动止盈启用门槛：理论浮盈达到该值后才设止盈线
@@ -128,13 +132,22 @@ function checkExitDay(rows, k, tr, R, histHigh) {
   // 因此当天未收盘时只更新止盈线、不产生卖出结论，收盘后K线定型再确认。
   if (R.skipSellDate && day.date === R.skipSellDate) return null;
   const cands = [];
-  // ① 破位止损：盘中最低价跌破买入日最低价
-  //    日K没有分时，无法确认 10:00 那一刻——用「当日收盘是否收回」近似：
-  //    收盘收回（收盘 ≥ 买入日最低价）→ 视为盘中已收复，继续持有；只有收盘仍未收回才卖出。
-  //    注意：低开在最低价下方但盘中拉回并收在上方，同样算收复，不因低开就开盘卖出
+  // ① 破位止损：盘中最低价跌破买入日最低价（防守线）
+  //    C1 折中口径（breakIntradayPct，默认 7%）：
+  //      a) 深跌破位：盘中最低价跌破防守线超过 7%（low ≤ 防守线×(1-7%)）→ 条件单盘中即时触发卖出，不等收盘；
+  //         成交价：跳空低开（开盘已在触发价下方）按开盘价成交，否则按下穿触发价成交
+  //      b) 浅破位（未达 7%）→ 仍按收盘确认：日K没有分时，
+  //         收盘收回（收盘 ≥ 买入日最低价）→ 视为盘中已收复，继续持有；只有收盘仍未收回才卖出。
+  //         注意：低开在最低价下方但盘中拉回并收在上方，同样算收复，不因低开就开盘卖出
   if (day.low < tr.actionLow) {
-    const recovered = day.close >= tr.actionLow;
-    if (!recovered) cands.push({ exit: 'break', price: day.close, closeFill: true });
+    const deepPct = R.breakIntradayPct != null ? R.breakIntradayPct : 7;
+    const trig = +(tr.actionLow * (1 - deepPct / 100)).toFixed(2);
+    if (deepPct > 0 && day.low <= trig) {
+      cands.push({ exit: 'break', price: trig, trigPrice: trig, fillPrice: day.open <= trig ? day.open : trig, deep: true });
+    } else {
+      const recovered = day.close >= tr.actionLow;
+      if (!recovered) cands.push({ exit: 'break', price: day.close, closeFill: true });
+    }
   }
   // ② 小亏止损：盘中最低价触及成本 ×(1+stopPct)；stopPct 为 null 表示该战法不设此项（涨停回调战法）
   if (R.stopPct != null) {
@@ -165,9 +178,14 @@ function checkExitDay(rows, k, tr, R, histHigh) {
   if (cands.length) {
     cands.sort((a, b) => b.price - a.price);              // 先跌破（价位更高）的那条先成交
     const hit = cands[0];
-    // 成交价：盘中曾高于触发价 → 价格下穿触发价成交；全日在触发价下方（跳空低开）→ 按开盘价成交
-    // 成交价：收盘确认破位 → 按收盘价成交；其余盘中触发 → 价格下穿触发价成交，跳空低开按开盘价
-    tr.exitPrice = +(hit.closeFill ? day.close : day.high >= hit.price ? hit.price : Math.min(day.open, hit.price)).toFixed(2);
+    tr.breakDeep = !!hit.deep;                            // 供 exitDetail 区分「深跌破位（C1）」与「收盘确认破位」
+    tr.breakTrig = hit.trigPrice;
+    // 成交价：收盘确认破位 → 按收盘价成交；深跌破位（C1）→ 用预设价（跳空低开按开盘价、否则按触发价）；
+    //         其余盘中触发 → 价格下穿触发价成交，跳空低开按开盘价
+    const fill = hit.closeFill ? day.close
+      : hit.fillPrice != null ? hit.fillPrice
+        : day.high >= hit.price ? hit.price : Math.min(day.open, hit.price);
+    tr.exitPrice = +Number(fill).toFixed(2);
     return hit.exit;
   }
   // ④ 10日线止盈（收盘判定）：浮盈期间，前一日收盘仍站在 10 日线上、当日收盘跌破 10 日线 → 提前离场
@@ -199,6 +217,12 @@ function exitDetail(rows, idx, tr, R) {
   const got = tr.sellPrice != null ? +pctChg(tr.sellPrice, tr.buyPrice).toFixed(2) : null;
   switch (tr.exit) {
     case 'break': {
+      if (tr.breakDeep) {
+        const pct = R.breakIntradayPct != null ? R.breakIntradayPct : 7;
+        const trig = tr.breakTrig != null ? tr.breakTrig : +(tr.actionLow * (1 - pct / 100)).toFixed(2);
+        const gapDown = day.open <= trig;
+        return `盘中最低 ${f(day.low)} 跌破防守线 ${f(tr.actionLow)} 超过 ${pct}%（触发价 ${f(trig)}）→ ${gapDown ? `跳空低开，按开盘价 ${f(tr.sellPrice)}` : `条件单盘中触发，按 ${f(tr.sellPrice)}`} 卖出（深跌破位不再等收盘，防止小亏拖成大亏）`;
+      }
       const earlyBreak = day.open < tr.actionLow;
       return earlyBreak
         ? `开盘 ${f(day.open)} 在防守线 ${f(tr.actionLow)} 下方，盘中最高反抽 ${f(day.high)}，但收盘 ${f(day.close)} 仍未收复 → 按收盘确认破位，按 ${f(tr.sellPrice)} 卖出`
