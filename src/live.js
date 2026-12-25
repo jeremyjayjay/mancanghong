@@ -18,7 +18,9 @@ const { fetchQuotes } = require('./sources/market');
 const llm = require('./llm');
 
 // 本机运行时落在项目 data/ 便于长期保存；部署后包内只读，自动退到 TMPDIR
+// DATA_DIR 为统一数据根目录（行情快照与账本同目录），LIVE_DATA_DIR 仍可单独覆盖账本
 function resolveDataDir() {
+  if (process.env.DATA_DIR) return process.env.DATA_DIR;
   if (process.env.LIVE_DATA_DIR) return process.env.LIVE_DATA_DIR;
   const local = path.join(__dirname, '..', 'data');
   try {

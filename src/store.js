@@ -4,8 +4,21 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const SNAPSHOT_DIR = path.join(process.env.TMPDIR || os.tmpdir(), 'quantum-ai');
-const SNAPSHOT_FILE = path.join(SNAPSHOT_DIR, 'state.json');
+// 数据持久化：统一放 <项目>/data（可用 DATA_DIR 覆盖），与实盘账本同目录，整目录拷走即备份；
+// 目录不可写时（部署包只读）退回临时目录，避免启动失败。
+function resolveDataDir() {
+  const dir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    return dir;
+  } catch (err) {
+    if (process.env.DATA_DIR) return dir;
+    return path.join(process.env.TMPDIR || os.tmpdir(), 'quantum-ai');
+  }
+}
+const DATA_DIR = resolveDataDir();
+const SNAPSHOT_FILE = path.join(DATA_DIR, 'state.json');
 const SEED_FILE = path.join(__dirname, 'data', 'seed.json');
 
 const state = {
@@ -65,7 +78,7 @@ function loadSnapshot() {
 
 function saveSnapshot() {
   try {
-    fs.mkdirSync(SNAPSHOT_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true });
     const payload = { ...state, refreshing: false };
     fs.writeFileSync(SNAPSHOT_FILE, JSON.stringify(payload));
   } catch (err) {
