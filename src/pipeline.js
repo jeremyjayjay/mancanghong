@@ -923,6 +923,21 @@ async function sanyinMerge(codes) {
   }
 }
 
+// 全市场当日K线合并：日K源（新浪）当日收盘后仍不返回「今天」这根柱，导致模拟交易回放永远缺当日，
+// 这里用腾讯行情（今开/最高/最低/现价/成交量）把当日柱合并进全市场K线，使历史回放包含「今天」这笔。
+// 仅在交易日 9:30 之后执行；盘中合并出的当日柱只用于展示，回放本身由 skipBuyDate/skipSellDate 跳过当日。
+async function sanyinMergeAll() {
+  if (!sanyin.codes.length) return 0;
+  const bj = new Date(Date.now() + 8 * 3600 * 1000);
+  const dow = bj.getUTCDay();
+  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+  if (dow === 0 || dow === 6 || mins < 9 * 60 + 30) return 0;
+  const codes = sanyin.codes.map((c) => c.code).filter((c) => sanyin.klines.has(c));
+  if (!codes.length) return 0;
+  await sanyinMerge(codes);
+  return codes.length;
+}
+
 // 集合竞价窗口（交易日 9:25–9:30）：竞价已结束、开盘价可读，用最新行情刷新观察/出手池
 function inSanyinAuction(now = new Date()) {
   const bj = new Date(now.getTime() + 8 * 3600 * 1000);
@@ -1619,6 +1634,7 @@ async function sanyinLoad() {
     sanyin.codes = codes;
     sanyin.klines = await ensureKlines(codes.map((c) => c.code));
     if (!sanyin.klines.size) throw new Error('全市场K线加载为空');
+    await sanyinMergeAll().catch(() => {}); // 合并「今天」这根柱（日K源不含当日），回放才能纳入当日
     await refreshIndexDates(); // 沪深300 绿盘日 + 每日涨跌幅（前日跌停票准入校验，须在扫描前就绪）
     refreshHotDates(); // 情绪高潮期（不买）日期集合，依赖全市场日K
     scanSanyinAll();
@@ -1676,6 +1692,8 @@ async function sanyinAfterCloseTick() {
       if (rows.length) sanyin.klines.set(code, rows);
     } catch { /* 拉取失败保留旧数据 */ }
   });
+  // 盘后重拉的日K不含「今天」，先按全市场行情把今日柱补回，再重算回放（否则当日该卖/该买的记录会消失）
+  await sanyinMergeAll().catch(() => {});
   // 盘后同样用权威行情刷新价格/涨幅，保证与券商显示一致
   await sanyinMerge(codes).catch(() => {});
   scanSanyinCodes(codes);
