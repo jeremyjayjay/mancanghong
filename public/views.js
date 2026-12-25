@@ -1716,7 +1716,7 @@ function tradesView() {
     skip: (a) => (a.skipped ? (a.skipped.full || 0) + (a.skipped.cash || 0) + (a.skipped.dup || 0) : 0)
   };
   const OPEN_COLS = {
-    name: (x) => x.name, big: (x) => x.bigDate, buy: (x) => x.buyDate, last: (x) => (x.marketPrice != null ? Number(x.marketPrice) : null), price: (x) => x.buyPrice,
+    name: (x) => x.name, big: (x) => x.bigDate, buy: (x) => x.buyDate, last: (x) => livePrice(x), price: (x) => x.buyPrice,
     sh: (x) => x.shares, cost: (x) => x.cost, low: (x) => x.actionLow, hold: (x) => x.holdDays, pnl: (x) => x.pnlPct
   };
   const CLOSED_COLS = {
@@ -1734,6 +1734,12 @@ function tradesView() {
     if (x.buyMode && BUY_MODE_LABEL[x.buyMode]) items.push({ cls: x.buyMode === 'zone' ? 'am' : 'gn', text: `买入方式：${BUY_MODE_LABEL[x.buyMode]}` });
     items.push({ cls: 'cy', text: `买入理由：由${buyCondName(x)}条件触发，触发价${n2(x.buyPrice)}（悬停本行可看完整理由）` });
     return padSigHtml(items);
+  };
+  // 最新价取值：优先用本轮已抓到的实时报价缓存（每分钟刷新），其次用接口返回的现价
+  const livePrice = (x) => {
+    const c = S.quoteCache && S.quoteCache[x.code];
+    if (c != null && c > 0) return Number(c);
+    return x.marketPrice != null ? Number(x.marketPrice) : null;
   };
   const sortedBy = (list, tid, cols) => {
     const s = S.tradeSort[tid];
@@ -1857,7 +1863,7 @@ function tradesView() {
         <td class="og-name"><b>${esc(x.name)}</b> <span style="color:#6d809b;font-size:12px">${esc(x.code)}</span>${openSigDot(x)}</td>
         <td>${esc(x.bigDate)}</td>
         <td>${esc(x.buyDate)}</td>
-        <td class="num ${x.marketPrice != null ? cls(x.pnlPct) : ''}" data-quote-code="${esc(x.code)}" data-quote-buy="${n2(x.buyPrice)}" data-quote-shares="${x.shares}">${x.marketPrice != null ? n2(x.marketPrice) : '--'}</td>
+        <td class="num ${livePrice(x) != null ? cls((livePrice(x) - x.buyPrice) / (x.buyPrice || 1) * 100) : ''}" data-quote-code="${esc(x.code)}" data-quote-buy="${n2(x.buyPrice)}" data-quote-shares="${x.shares}">${livePrice(x) != null ? n2(livePrice(x)) : '--'}</td>
         <td class="num">${n2(x.buyPrice)}${buyModeTag(x)}</td>
         <td class="num">${x.shares}</td>
         <td class="num">¥${n2(x.cost)}</td>
@@ -2377,6 +2383,8 @@ async function refreshOpenQuotes() {
     const q = quotes[String(cell.dataset.quoteCode || '').toLowerCase()];
     if (!q || !(q.price > 0)) continue;
     const price = Number(q.price);
+    S.quoteCache = S.quoteCache || {};
+    S.quoteCache[String(cell.dataset.quoteCode || '').toLowerCase()] = price;
     const buy = Number(cell.dataset.quoteBuy) || 0;
     const shares = Number(cell.dataset.quoteShares) || 0;
     const pct = buy > 0 ? ((price - buy) / buy) * 100 : null;
