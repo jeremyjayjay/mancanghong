@@ -136,7 +136,26 @@ function renderEmoBar() {
   trend.className = `tag ${tone}`;
   trend.textContent = `${s.stage || '--'} · ${s.trend || '--'}`;
   $('#emoDesc').textContent = s.conclusion || s.stageDesc || '';
-  $('#emoOp').textContent = (s.operation && s.operation.action) || '--';
+  // 顶部操作建议（情绪周期规则直出）：空仓类红色高亮闪烁 / 防守类橙色慢闪 / 进攻类常亮，细则走悬停
+  const call = $('#emoCall');
+  const callText = $('#emoCallText');
+  const act = (s.operation && s.operation.action) || '';
+  if (call && callText && act) {
+    const op = s.operation || {};
+    callText.textContent = act;
+    call.className = `emo-call ${/空仓|清仓/.test(act) ? 'risk' : /防守|兑现|减仓|轻仓|试错/.test(act) ? 'warn' : 'ok'}`;
+    call.hidden = false;
+    call.title = [
+      `情绪周期阶段：${s.stage || '--'}`,
+      op.position ? `建议仓位：${op.position}` : '',
+      op.buy ? `买入：${op.buy}` : '',
+      op.sell ? `卖出：${op.sell}` : '',
+      op.confirm ? `确认信号：${op.confirm}` : '',
+      op.invalid ? `失效条件：${op.invalid}` : '',
+    ].filter(Boolean).join('\n');
+  } else if (call) {
+    call.hidden = true;
+  }
   $('#emoIndex').textContent = n2(s.index);
   $('#emoAdvice').textContent = s.advice || '--';
 }
