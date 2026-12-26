@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#060a12">
 <title>Quantum AI · 智能投研量化系统</title>
 <meta name="description" content="AI 投研量化系统：实时行情、战法扫描、政策与新闻情绪推演、资金面监控。">
-<link rel="stylesheet" href="/app.css?v=73">
+<link rel="stylesheet" href="/app.css?v=74">
 </head>
 <body>
 <div class="layout">
@@ -25,6 +25,7 @@
   <main class="main">
     <header class="top">
       <div class="top-title" id="topTitle">市场总览</div>
+      <span class="emo-call" id="emoCall" hidden><i class="emo-call-k">操作建议</i><b class="emo-call-v" id="emoCallText">--</b></span>
       <span class="chip" id="phaseChip"><i class="dot"></i>--</span>
       <span class="chip hide-sm" id="updateChip">数据加载中</span>
       <span class="chip hide-sm" id="sourceChip">数据源 --</span>
@@ -53,7 +54,6 @@
         <b class="emo-phase" id="emoPhase">--</b>
         <span class="tag am" id="emoTrend">--</span>
       </div>
-      <span class="emo-call" id="emoCall" hidden><i class="emo-call-k">操作建议</i><b class="emo-call-v" id="emoCallText">--</b></span>
       <div class="emo-mid" id="emoDesc">情绪周期数据加载中…</div>
       <div class="emo-metrics">
         <span>情绪指数<b id="emoIndex">--</b><i class="emo-max">/10</i></span>

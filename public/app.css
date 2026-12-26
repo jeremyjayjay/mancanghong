@@ -329,6 +329,9 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
   .stage:nth-child(3):after{display:block}.stage:nth-child(even):after{display:none}
   .top-title{display:none}
   .top .chip.hide-sm{display:none}
+  .top .emo-call{padding:2px 9px;gap:5px}
+  .top .emo-call-k{display:none}
+  .top .emo-call-v{font-size:13.5px}
   .content{padding:14px 11px 92px}
   .card-h{padding:13px 14px}.list{padding:0 14px 12px}.kv{padding:0 14px 14px}
   .sent-panel{grid-template-columns:1fr;justify-items:center;text-align:center;padding:0 14px 12px}
