@@ -12,7 +12,7 @@
 //      仅非三阴战法适用；涨停回调战法不设小亏止损（只按 ① 破位 / ③ 移动止盈 / ④ 时间）
 //   ③ 移动止盈：只有持仓已产生浮盈才谈止盈——理论最高浮盈 = 买入后已收盘K线中「收盘价高于成本」
 //      的那些K线的最高价区间（盘中冲高但收跌不算盈利）；当日最高价需收盘确认，不含当日。
-//      从未盈利或浮盈未达启用门槛（trailMinPct，默认 6%）时不设止盈线，避免小赚被洗出，
+//      从未盈利或浮盈未达启用门槛（trailMinPct，默认 4%；涨停回调战法按方案3 用 2%）时不设止盈线，避免小赚被洗出，
 //      未盈利时一律按止损处理（① 破位＝买入K线最低价、② 小亏 -5%）；
 //      止盈线 = 成本 + 峰值理论浮盈 × trailPct（随峰值抬高、只升不降；trailPct 越涨越紧：<10%→0.85、10~30%→0.92、>30%→0.98）；
 //      触发看 K 线走势形态：冲高回落（盘中曾在线上又落回线下）或跳空低开低走（全程线下收阴）→ 卖出；
@@ -534,7 +534,7 @@ function summarize(trades) {
 //   实体强度＝触发日涨幅（收盘/开盘-1）；盘中 14:45 即可算出，因此排序在尾盘 10 分钟内就能定下来，
 //   剩下的时间足够挂单准备。强度弱的信号优先放弃（回测：收阴触发胜率 33%、大阳触发胜率 92%）。
 // 会就地写入 dayRank（当日排名）与 daySignalCount（当日信号总数），供前端展示。
-function applyDailyLimit(plans, limit = 3) {
+function applyDailyLimit(plans, limit = 3, signalLimit = null) {
   const byDay = new Map();
   for (const p of plans) {
     if (!p.buyDate) continue;
@@ -543,6 +543,7 @@ function applyDailyLimit(plans, limit = 3) {
   }
   const kept = [];
   const dropped = [];
+  const blockedDays = [];
   for (const [date, arr] of byDay) {
     void date;
     // 先触及先买：保留信号生成顺序（不再按当日实体强度排序——收盘实体开盘时不可知，属未来函数）
@@ -555,14 +556,18 @@ function applyDailyLimit(plans, limit = 3) {
       if (ga !== gb) return ga - gb;
       return String(a.code || '') < String(b.code || '') ? -1 : String(a.code || '') > String(b.code || '') ? 1 : 0;
     });
+    // 信号数阈值（方案3）：当日全市场信号数 > signalLimit 视为情绪过热，当日一律不开新仓
+    const blocked = signalLimit != null && arr.length > signalLimit;
+    if (blocked) blockedDays.push({ date, signals: arr.length });
     arr.forEach((p, i) => {
       p.dayRank = i + 1;
       p.daySignalCount = arr.length;
-      if (i < limit) kept.push(p);
+      p.dayBlocked = blocked;
+      if (!blocked && i < limit) kept.push(p);
       else dropped.push(p);
     });
   }
-  return { kept, dropped, limit, days: byDay.size };
+  return { kept, dropped, limit, signalLimit, blockedDays, days: byDay.size };
 }
 
 // ===== 组合账户回放（真实资金约束 + 复利）=====

@@ -617,7 +617,9 @@ function startStrategyScheduler() {
 const SANYIN_FULL_MS = 3 * 60 * 60 * 1000;
 const SANYIN_SCHED_MS = 20 * 1000; // 调度器检查周期：每 20 秒检查，盘中按自然分钟触发一次刷新（1 分钟级别，避免原 60 秒定时漏拍成 2 分钟）
 const SANYIN_MARKET_MS = 30 * 60 * 1000;
-const SANYIN_DAY_LIMIT = 5;      // 每日最多出手笔数（先触及先买，不按收盘实体排序）
+const SANYIN_DAY_LIMIT = 10;     // 每日最多出手笔数（方案3：与 maxPos 上限对齐，一天最多买满 10 笔）
+const SANYIN_SIGNAL_LIMIT = 15;  // 信号数阈值（方案3）：当日全市场涨停回调信号数 > 15 视为情绪过热，当日不开新仓
+const SANYIN_TRAIL_MIN_PCT = 2;  // 移动止盈启用门槛（方案3）：涨停回调战法理论浮盈达 2% 即启动止盈线（其余战法沿用 TRADE_RULES.trailMinPct）
 const SANYIN_CONFIRM_MINS = 14 * 60 + 45; // 尾盘决策时点 14:45（留 15 分钟挂单准备）
 const GREEN_OPEN_DROP_PCT = 0.2; // 沪深300 开盘跌幅 ≥ 0.2% 才视为绿盘、当日不开仓
 const isGreenOpen = (open, prevClose) => open > 0 && prevClose > 0 && ((open - prevClose) / prevClose) * 100 <= -GREEN_OPEN_DROP_PCT;
@@ -1199,8 +1201,11 @@ function annotateExecStatus() {
       const rank = x.dayRank != null ? x.dayRank : (info ? info.rank : null);
       const total = x.dayTotal != null ? x.dayTotal : (info ? info.total : null);
       const limit = info ? info.limit : (sid === 'sanyin' ? SANYIN_DAY_LIMIT : sid === 'dragonweak' ? 3 : null);
+      const blocked = !!(info && info.blocked) || x.dayBlocked === true;
       if (sid === 'sanyin' && sanyin.greenDates && sanyin.greenDates.has(day)) {
         reason = '大盘开盘绿盘 · 今日不开仓';
+      } else if (sid === 'sanyin' && blocked) {
+        reason = `信号数超阈（当日 ${total || (x.dayTotal || '>')} 只 > ${SANYIN_SIGNAL_LIMIT}）· 情绪过热今日不开仓`;
       } else if (rank != null && limit != null && rank > limit) {
         reason = `名额已满（每日 ${limit} 笔，第 ${rank}/${total || rank}）`;
       } else if (sid === 'sanyin' && x.dayPick === false) {
@@ -1212,7 +1217,7 @@ function annotateExecStatus() {
       }
     }
     x.execReason = reason;
-    x.poolState = /名额/.test(reason) ? 'wait' : 'posFull';
+    x.poolState = /名额|信号数超阈/.test(reason) ? 'wait' : 'posFull';
   }
 }
 
@@ -1312,26 +1317,29 @@ function publishSanyin() {
       const r = backtestWinrate(rows, p);
       wr.events += r.events; wr.win += r.win; wr.loss += r.loss; wr.pending += r.pending;
       // 模拟交易：每个击球区出手事件按条件止盈止损规则回放（每笔固定 1 万元）
-      const sim = simulateTrades(rows, p, REPLAY_RULES, { code, name: sanyinName(code), strategyId: 'sanyin', strategyName: '涨停回调战法' });
+      // 方案3：涨停回调战法单独用 trailMinPct=2 启动移动止盈（其他战法沿用 TRADE_RULES 默认值）
+      const sanyinRules = { ...REPLAY_RULES, trailMinPct: SANYIN_TRAIL_MIN_PCT };
+      const sim = simulateTrades(rows, p, sanyinRules, { code, name: sanyinName(code), strategyId: 'sanyin', strategyName: '涨停回调战法' });
       for (const x of sim.trades) x._rows = rows;
       sanyinTrades.push(...sim.trades);
       skippedHigh += sim.skippedHigh;
     }
-    // 每日最多 SANYIN_DAY_LIMIT 笔：与模拟交易层共用同一名额排序（先触及先买/扫描生成顺序，不再用收盘实体强度）
-    const dayLimit = applyDailyLimit(sanyinTrades, SANYIN_DAY_LIMIT);
+    // 每日名额 SANYIN_DAY_LIMIT 笔 + 信号数阈值 SANYIN_SIGNAL_LIMIT：与模拟交易层共用同一名额排序
+    const dayLimit = applyDailyLimit(sanyinTrades, SANYIN_DAY_LIMIT, SANYIN_SIGNAL_LIMIT);
     const allTrades = [...dayLimit.kept];
     dayLimitInfo = { sanyin: new Map() };
     const sanyinRankMap = new Map();
     for (const tr of [...dayLimit.kept, ...dayLimit.dropped]) {
       const k = `${tr.buyDate}|${tr.code}`;
-      sanyinRankMap.set(k, { rank: tr.dayRank, total: tr.daySignalCount, pick: tr.dayRank <= SANYIN_DAY_LIMIT });
-      dayLimitInfo.sanyin.set(k, { rank: tr.dayRank, total: tr.daySignalCount, limit: SANYIN_DAY_LIMIT });
+      sanyinRankMap.set(k, { rank: tr.dayRank, total: tr.daySignalCount, blocked: !!tr.dayBlocked, pick: !tr.dayBlocked && tr.dayRank <= SANYIN_DAY_LIMIT });
+      dayLimitInfo.sanyin.set(k, { rank: tr.dayRank, total: tr.daySignalCount, blocked: !!tr.dayBlocked, limit: SANYIN_DAY_LIMIT });
     }
     for (const x of actions) {
       const hit = sanyinRankMap.get(`${x.date}|${x.code}`);
       x.dayRank = hit ? hit.rank : null;
       x.dayTotal = hit ? hit.total : actions.length;
       x.dayPick = hit ? hit.pick : null;
+      if (hit && hit.blocked) x.dayBlocked = true;
       x.poolState = hit && hit.pick ? 'action' : hit ? 'wait' : 'action';
     }
     actions.sort((a, b) => (a.dayRank || 999) - (b.dayRank || 999) || b.score - a.score);
@@ -1574,9 +1582,12 @@ function publishSanyin() {
       skippedHigh,
       dayLimit: {
         perDay: SANYIN_DAY_LIMIT,
+        signalLimit: SANYIN_SIGNAL_LIMIT,
+        trailMinPct: SANYIN_TRAIL_MIN_PCT,
         signals: sanyinTrades.length,
         picked: dayLimit.kept.length,
-        dropped: dayLimit.dropped.length
+        dropped: dayLimit.dropped.length,
+        blockedDays: dayLimit.blockedDays.length
       },
       closed: allTrades.filter((t) => t.status === 'closed')
         .sort((a, b) => (a.sellDate < b.sellDate ? 1 : -1))
@@ -1604,12 +1615,14 @@ function publishSanyin() {
     confirmAt: '14:45',
     confirmed: bjNow.getUTCHours() * 60 + bjNow.getUTCMinutes() >= SANYIN_CONFIRM_MINS,
     perDay: SANYIN_DAY_LIMIT,
+    signalLimit: SANYIN_SIGNAL_LIMIT,
+    signalBlocked: actions.length > SANYIN_SIGNAL_LIMIT,
     total: actions.length,
     actionCount: boughtActions.length,
     boughtCount: boughtActions.length,
     unfilledCount: unfilledActions.length,
-    waitingCount: unfilledActions.filter((x) => /名额/.test(x.execReason || '')).length,
-    posFullCount: unfilledActions.filter((x) => !/名额/.test(x.execReason || '')).length,
+    waitingCount: unfilledActions.filter((x) => /名额|信号数超阈/.test(x.execReason || '')).length,
+    posFullCount: unfilledActions.filter((x) => !/名额|信号数超阈/.test(x.execReason || '')).length,
     posCount: typeof posCount === 'number' ? posCount : null,
     posLimit: ACCOUNT_CFG.maxPos,
     greenDay: sanyin.greenDates.has(bjDateStr()), // 大盘开盘绿盘 → 今日不开仓

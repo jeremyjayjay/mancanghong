@@ -178,7 +178,7 @@ function sanpo(rows, p) {
       reason: [
         `${bigText}，随后回调 ${shadeCount} 根阴线（可夹阳线），最低下探 ${lowest}，最近一根阴线 ${lastYinIdxW >= 0 ? rows[lastYinIdxW].date : '--'} 量能 ${lastYinVol} 非回调段最高（段内最高 ${segMaxVol}）→ 缩量回调完成`,
         `${a.date} ${zoneTouch} → 击球区出手：买入价约 ${Math.min(a.open, zonePx).toFixed(2)}（现价 ${a.close.toFixed(2)}，当日实体 ${bodyPct.toFixed(2)}%），防守线＝大阳线最低价 ${big.low.toFixed(2)}（止损幅度约 ${zonePct}%）`,
-        `盘中触及即出手（每日最多 5 笔、先触及先买，名额排序见出手池）；结果跟踪：涨过买入价 = 兑现计胜，跌破 ${big.low.toFixed(2)} 未收回 = 破位计负`
+        `盘中触及即出手（每日最多 10 笔、当日信号数 >15 则当日不开仓、先触及先买，名额排序见出手池）；结果跟踪：涨过买入价 = 兑现计胜，跌破 ${big.low.toFixed(2)} 未收回 = 破位计负`
       ],
       tags: [isLimitUp ? '涨停大阳' : '大阳未破', '缩量回调', '进入击球区', '盘中触及即出手']
     };
