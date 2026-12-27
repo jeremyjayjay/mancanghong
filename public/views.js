@@ -5424,11 +5424,16 @@ function dcaTabBody(d) {
 }
 
 /* ---------- 持仓明细（可编辑记录表） ---------- */
+// 可写公式的数值字段（与后端 NUM_FIELDS 保持一致）
+const DCA_NUM_FIELDS = ['costPrice', 'shares', 'costManual', 'valueManual', 'dividend', 'basePosition', 'positionCap', 'targetPct'];
+const DCA_FX_HINT = '支持公式：+1000 在当前值上加 1000，-500 在当前值上减 500，=1000*1.1 按四则运算计算';
+
 function dcaInp(it, field, w, opts) {
   const o = opts || {};
   const raw = o.val != null ? o.val : it[field];
   const val = raw == null ? '' : raw;
-  const tip = o.tip ? ` title="${esc(o.tip)}"` : '';
+  const tipTxt = [o.tip || '', DCA_NUM_FIELDS.includes(field) ? DCA_FX_HINT : ''].filter(Boolean).join('；');
+  const tip = tipTxt ? ` title="${esc(tipTxt)}"` : '';
   return `<input class="dca-i${o.cls ? ` ${o.cls}` : ''}" style="width:${w}px" data-dca-field="${field}" data-dca-id="${it.id}" data-dca-was="${esc(val)}" inputmode="${o.mode || 'text'}" value="${esc(val)}"${tip}>`;
 }
 function dcaCatSel(it) {
@@ -5473,7 +5478,7 @@ function dcaBookView(d) {
   </tr>`;
 
   return `<section class="card">
-    <div class="card-h"><div class="card-t">定投记录表</div><div class="card-s">成本价、股数、持仓量、分红、底仓、目标占比可直接修改，改完即时保存</div></div>
+    <div class="card-h"><div class="card-t">定投记录表</div><div class="card-s">成本价、股数、持仓量、分红、底仓、目标占比可直接修改，改完即时保存；数值框支持公式：+1000 加、-500 减、=1000*1.1 按表达式算</div></div>
     <div class="st-table-wrap dca-wrap">
       <table class="st-table dca-table">
         <thead><tr>
@@ -5577,7 +5582,7 @@ function dcaPieBlock(list, totalValue) {
 // 折线图：账户市值（曲线 + 面积）叠加成本基线，固定按天（逐日）绘制，不随日报/周报/月报/年报聚合
 function dcaLineBlock(rep) {
   const pts = dcaDailyPoints(rep.points || []);
-  if (pts.length < 2) return `<div class="empty">历史数据不足，需积累至少 2 个交易日</div>`;
+  if (pts.length < 2) return `<div class="empty">真实数据不足：需自 2026-12-25 起积累至少 2 个交易日（当前 ${pts.length} 个）</div>`;
   const W = 780;
   const H = 250;
   const pl = 62;
@@ -5603,9 +5608,13 @@ function dcaLineBlock(rep) {
     return `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="rgba(31,44,67,.85)" stroke-width="1"/>
       <text x="${pl - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="dca-axis">${(v / 10000).toFixed(1)}万</text>`;
   }).join('');
-  const xTicks = 6;
+  // 交易日少时按实际点数取刻度，避免同一标签重复；标签统一 MM-DD
+  const xTicks = Math.max(2, Math.min(6, pts.length));
+  const usedIdx = new Set();
   const xlabels = Array.from({ length: xTicks }, (_, i) => {
-    const idx = Math.round((i / (xTicks - 1)) * (pts.length - 1));
+    const idx = pts.length <= xTicks ? i : Math.round((i / (xTicks - 1)) * (pts.length - 1));
+    if (usedIdx.has(idx)) return '';
+    usedIdx.add(idx);
     const p = pts[idx];
     const lbl = p.date.slice(5);
     return `<text x="${X(idx).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="dca-axis">${lbl}</text>`;
@@ -5629,7 +5638,7 @@ function dcaLineBlock(rep) {
       <circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.2" fill="#22d3ee"/>
       ${xlabels}
     </svg>
-    <div class="dca-chart-note">粒度：按天逐日绘制，共 ${pts.length} 个交易日（${esc(pts[0].date)} 至 ${esc(pts[pts.length - 1].date)}）；横轴为 MM-DD，不随报表周期选择聚合</div>
+    <div class="dca-chart-note">口径：横轴为交易日（MM-DD），起点 ${esc(pts[0].date)}（2026-12-25 起），共 ${pts.length} 个交易日；每日数值 = 各标的真实收盘价 × 记录表当前持仓量，末点与记录表合计一致；每个交易日自动累积真实快照</div>
   </div>`;
 }
 
@@ -5793,12 +5802,104 @@ document.addEventListener('input', (e) => {
   S.dcaDraft[d.dataset.dcaDraft] = d.value;
 });
 
+// 四则运算求值：支持 + - * / ( ) 与小数，不使用 eval；非法表达式抛出可读错误
+function dcaEvalArith(src) {
+  const s = String(src == null ? '' : src).replace(/\s+/g, '');
+  if (!s) throw new Error('表达式为空');
+  if (!/^[0-9+\-*/().]+$/.test(s)) throw new Error('仅支持数字与 + - * / ( )');
+  let i = 0;
+  const peek = () => s[i];
+  function number() {
+    if (peek() === '(') {
+      i++;
+      const v = expr();
+      if (s[i] !== ')') throw new Error('括号不匹配');
+      i++;
+      return v;
+    }
+    if (peek() === '-' || peek() === '+') {
+      const sign = s[i++] === '-' ? -1 : 1;
+      return sign * number();
+    }
+    const st = i;
+    while (i < s.length && /[0-9.]/.test(s[i])) i++;
+    if (st === i) throw new Error(`第 ${i + 1} 位无法识别`);
+    const v = Number(s.slice(st, i));
+    if (!Number.isFinite(v)) throw new Error('数字格式有误');
+    return v;
+  }
+  function term() {
+    let v = number();
+    while (peek() === '*' || peek() === '/') {
+      const op = s[i++];
+      const b = number();
+      if (op === '/') {
+        if (b === 0) throw new Error('除数不能为 0');
+        v /= b;
+      } else v *= b;
+    }
+    return v;
+  }
+  function expr() {
+    let v = term();
+    while (peek() === '+' || peek() === '-') {
+      const op = s[i++];
+      const b = term();
+      v = op === '+' ? v + b : v - b;
+    }
+    return v;
+  }
+  const out = expr();
+  if (i !== s.length) throw new Error(`第 ${i + 1} 位多出字符「${s[i]}」`);
+  if (!Number.isFinite(out)) throw new Error('计算结果无效');
+  return Math.round(out * 100) / 100;
+}
+
+// 单元格输入解析：+N 相对增量、-N 相对减量、=表达式、普通数字；base 为单元格当前显示值
+function dcaResolveCell(raw, base) {
+  const s = String(raw == null ? '' : raw)
+    .trim()
+    .replace(/[，,\s]/g, '')
+    .replace(/＋/g, '+')
+    .replace(/[－—]/g, '-')
+    .replace(/[＊×]/g, '*')
+    .replace(/[／÷]/g, '/');
+  if (!s) return 0;
+  if (s[0] === '=') return dcaEvalArith(s.slice(1));
+  if (s[0] === '+' || s[0] === '-') {
+    const v = dcaEvalArith(s.slice(1));
+    return Math.round((dcaNum(base) + (s[0] === '-' ? -v : v)) * 100) / 100;
+  }
+  return dcaEvalArith(s);
+}
+
 document.addEventListener('change', (e) => {
   const f = e.target.closest('[data-dca-field]');
   if (!f) return;
-  const v = String(f.value).trim();
-  if (v === String(f.dataset.dcaWas || '')) return; // 派生值未改动时不落库，避免把自动计算固化成手动值
-  dcaPatch(f.dataset.dcaId, { [f.dataset.dcaField]: v });
+  const raw = String(f.value == null ? '' : f.value).trim();
+  const was = String(f.dataset.dcaWas || '');
+  const field = f.dataset.dcaField;
+  const isFx = raw[0] === '=' || raw[0] === '+' || raw[0] === '-' || raw[0] === '＋' || raw[0] === '－';
+  if (!DCA_NUM_FIELDS.includes(field)) {
+    if (raw === was) return;
+    dcaPatch(f.dataset.dcaId, { [field]: raw });
+    return;
+  }
+  let val;
+  try {
+    val = dcaResolveCell(raw, was);
+  } catch (err) {
+    // 非法表达式：还原单元格且不落库
+    f.value = was;
+    toast(`公式有误：${err.message}`);
+    return;
+  }
+  if (!isFx && raw === was) return; // 派生值未改动时不落库，避免把自动计算固化成手动值
+  if (Number(val) === Number(was === '' ? 0 : was)) {
+    f.value = isFx ? String(val) : was;
+    return;
+  }
+  dcaPatch(f.dataset.dcaId, { [field]: val });
 });
 
 /* ================= 启动（放在文件末尾：确保所有 const/let 已初始化，避免渲染时命中暂时性死区） ================= */

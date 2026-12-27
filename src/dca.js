@@ -34,6 +34,82 @@ const bjToday = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice
 const nowIso = () => new Date().toISOString();
 const CATEGORIES = ['债券', '黄金', '股票', '现金', '其他'];
 
+// 趋势图真实数据起点：2026-12-25（上周五）
+const SERIES_START = '2026-12-25';
+// 可写公式的数值字段（其余为文本字段）
+const NUM_FIELDS = ['costPrice', 'shares', 'costManual', 'valueManual', 'dividend', 'basePosition', 'positionCap', 'targetPct'];
+
+// 四则运算求值（不使用 eval）：支持 + - * / ( ) 与小数，非法时抛出可读错误
+function evalArith(src) {
+  const s = String(src == null ? '' : src).replace(/\s+/g, '');
+  if (!s) throw new Error('表达式为空');
+  if (!/^[0-9+\-*/().]+$/.test(s)) throw new Error('仅支持数字与 + - * / ( )');
+  let i = 0;
+  const peek = () => s[i];
+  function number() {
+    if (peek() === '(') {
+      i++;
+      const v = expr();
+      if (s[i] !== ')') throw new Error('括号不匹配');
+      i++;
+      return v;
+    }
+    if (peek() === '-' || peek() === '+') {
+      const sign = s[i++] === '-' ? -1 : 1;
+      return sign * number();
+    }
+    const st = i;
+    while (i < s.length && /[0-9.]/.test(s[i])) i++;
+    if (st === i) throw new Error(`第 ${i + 1} 位无法识别`);
+    const v = Number(s.slice(st, i));
+    if (!Number.isFinite(v)) throw new Error('数字格式有误');
+    return v;
+  }
+  function term() {
+    let v = number();
+    while (peek() === '*' || peek() === '/') {
+      const op = s[i++];
+      const b = number();
+      if (op === '/') {
+        if (b === 0) throw new Error('除数不能为 0');
+        v /= b;
+      } else v *= b;
+    }
+    return v;
+  }
+  function expr() {
+    let v = term();
+    while (peek() === '+' || peek() === '-') {
+      const op = s[i++];
+      const b = term();
+      v = op === '+' ? v + b : v - b;
+    }
+    return v;
+  }
+  const out = expr();
+  if (i !== s.length) throw new Error(`第 ${i + 1} 位多出字符「${s[i]}」`);
+  if (!Number.isFinite(out)) throw new Error('计算结果无效');
+  return out;
+}
+
+// 单元格输入解析：+N 相对增量、-N 相对减量、=四则表达式、普通数字；base 为当前显示值
+function resolveCellValue(raw, base) {
+  const s = String(raw == null ? '' : raw)
+    .trim()
+    .replace(/[，,\s]/g, '')
+    .replace(/＋/g, '+')
+    .replace(/[－—]/g, '-')
+    .replace(/[＊×]/g, '*')
+    .replace(/[／÷]/g, '/');
+  if (!s) return 0;
+  if (s[0] === '=') return r2(evalArith(s.slice(1)));
+  if (s[0] === '+' || s[0] === '-') {
+    const v = evalArith(s.slice(1));
+    return r2(num(base) + (s[0] === '-' ? -v : v));
+  }
+  return r2(evalArith(s));
+}
+
 // 首次启动按截图表格落一份种子数据（之后完全由用户编辑）
 const SEED_ITEMS = [
   { id: 'dca_bond_511260', category: '债券', name: '十年国债ETF国泰', code: '511260', plan: '等134.5价位打满', gridStep: '无', refIndex: '无', price: 134.76, costPrice: 136.785, shares: 300, costManual: 0, valueManual: 0, dividend: 611.43, basePosition: 150000, positionCap: 150000, targetPct: 15 },
@@ -280,63 +356,82 @@ let seriesCache = null;
 async function dailySeries(db, force) {
   if (!force && seriesCache && Date.now() - seriesCache.at < 3 * 60 * 1000) return seriesCache.data;
   const { rows, summary } = derive(db.items, db.settings);
-  const snaps = (db.snapshots || []).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
-  if (snaps.length >= 5) {
-    const points = snaps.map((s) => ({ date: s.date, total: r2(s.total), cost: r2(s.cost), items: s.items || {} }));
-    const data = { source: 'snapshot', label: '每日快照记录', points };
-    seriesCache = { at: Date.now(), data };
-    return data;
-  }
-  // 估算：可报价标的使用日 K 收盘价 × 当前股数；手动标的按当前市值恒定
-  const quotable = rows.filter((r) => r.quotable && num(r.shares) > 0);
+  // 真实交易日：自 SERIES_START 起，各可报价标的日 K 日期并集（不含周末与节假日）
+  const quotable = rows.filter((r) => r.quotable && r.quoteCode);
   const klMap = new Map();
   await Promise.all(quotable.map(async (r) => {
     try {
-      const rows2 = await fetchKlineCached(r.quoteCode, 400, 30 * 60 * 1000);
-      if (rows2 && rows2.length) klMap.set(r.id, rows2);
+      const arr = await fetchKlineCached(r.quoteCode, 120, 30 * 60 * 1000);
+      if (arr && arr.length) klMap.set(r.id, arr);
     } catch (err) {
       /* 单只失败不影响整条曲线 */
     }
   }));
-  const dates = [...new Set([].concat(...[...klMap.values()].map((arr) => arr.map((x) => x.date))))].sort();
-  if (!dates.length) {
-    const data = { source: 'estimate', label: '当前快照（暂无历史行情）', points: [{ date: bjToday(), total: summary.totalValue, cost: summary.totalCost, items: Object.fromEntries(rows.map((r) => [r.id, r.marketValue])) }] };
-    seriesCache = { at: Date.now(), data };
-    return data;
-  }
-  const closeAt = new Map();
-  for (const [id, arr] of klMap) {
-    const m = new Map(arr.map((x) => [x.date, num(x.close)]));
-    closeAt.set(id, m);
-  }
-  const lastClose = new Map();
+  const allDates = [...new Set([].concat(...[...klMap.values()].map((arr) => arr.map((x) => x.date))))];
+  const today = bjToday();
+  const isWorkday = (d) => {
+    const w = new Date(`${d}T00:00:00Z`).getUTCDay();
+    return w >= 1 && w <= 5;
+  };
+  // 交易日集合：日 K 日期并集（自起点起）+ 今日（工作日），保证当日也能累计
+  const dates = [...new Set([...allDates.filter((d) => d >= SERIES_START), ...(isWorkday(today) ? [today] : [])])].sort();
+  const snapByDate = new Map();
+  (db.snapshots || []).forEach((sn) => {
+    if (sn && sn.date) snapByDate.set(sn.date, sn);
+  });
+  // 锚定口径：以表格当前市值（现价 × 当前股数 / 手动持仓量）为锚，
+  // 按当日收盘价 ÷ 最新收盘价缩放，保证末点与记录表合计一致
+  const anchors = new Map();
   for (const r of quotable) {
-    const m = closeAt.get(r.id);
-    if (m) {
-      const keys = [...m.keys()];
-      lastClose.set(r.id, m.get(keys[keys.length - 1]));
-    }
+    const arr = klMap.get(r.id) || [];
+    const closes = arr.map((x) => ({ date: x.date, close: num(x.close) })).filter((x) => x.close > 0);
+    const last = closes.length ? closes[closes.length - 1].close : num(r.price);
+    anchors.set(r.id, { mv: num(r.marketValue), last, map: new Map(closes.map((x) => [x.date, x.close])) });
   }
-  const manualRows = rows.filter((r) => !(quotable.some((q) => q.id === r.id)));
-  const points = dates.map((date) => {
+  const manualRows = rows.filter((r) => !quotable.some((q) => q.id === r.id));
+  const dayList = dates.length ? dates : [bjToday()];
+  const points = dayList.map((date) => {
+    const snap = snapByDate.get(date);
     const items = {};
     let total = 0;
     for (const r of quotable) {
-      const m = closeAt.get(r.id);
-      let price = m.get(date);
-      if (price == null) price = lastClose.get(r.id) || num(r.price);
-      if (price == null) price = num(r.price);
-      const v = r2(price * num(r.shares));
+      const a = anchors.get(r.id);
+      let v;
+      const snapV = snap && snap.items ? num(snap.items[r.id]) : 0;
+      const closeToday = a ? a.map.get(date) : null;
+      if (snapV > 0) v = r2(snapV);
+      else if (a && closeToday && a.last > 0) v = r2((a.mv * closeToday) / a.last);
+      else v = r2(a ? a.mv : num(r.marketValue));
       items[r.id] = v;
       total += v;
     }
     for (const r of manualRows) {
-      items[r.id] = r.marketValue;
-      total += r.marketValue;
+      items[r.id] = r2(num(r.marketValue));
+      total += items[r.id];
     }
-    return { date, total: r2(total), cost: summary.totalCost, items };
+    const cost = snap && num(snap.cost) > 0 ? r2(num(snap.cost)) : r2(summary.totalCost);
+    return { date, total: r2(total), cost, items, snap: !!snap };
   });
-  const data = { source: 'estimate', label: '按当前持仓量回溯估算', points };
+  // 当日点以记录表当前合计为准，确保末点与表格口径完全一致
+  const tIdx = points.findIndex((p) => p.date === today);
+  if (tIdx >= 0) {
+    points[tIdx] = {
+      date: today,
+      total: r2(summary.totalValue),
+      cost: r2(summary.totalCost),
+      items: rows.reduce((acc, r) => {
+        acc[r.id] = r2(num(r.marketValue));
+        return acc;
+      }, {}),
+      snap: snapByDate.has(today)
+    };
+  }
+  const data = {
+    source: 'real',
+    label: `真实行情 · 交易日收盘价 × 当前持仓（自 ${SERIES_START}）`,
+    start: SERIES_START,
+    points
+  };
   seriesCache = { at: Date.now(), data };
   return data;
 }
@@ -437,8 +532,8 @@ function buildReport(db, periodKey) {
   if (worst && best && worst.id !== best.id) {
     lines.push(`标的表现：${best.name} 收益率 ${signedPct(best.profitPct)} 领跑，${worst.name} ${signedPct(worst.profitPct)} 最弱，需要重点复核其定投节奏与网格步长。`);
   }
-  if (series && series.source === 'estimate') {
-    lines.push(`说明：历史曲线按「当前持仓量 × 历史收盘价」回溯估算，未还原历史逐笔买入，仅用于观察趋势；账户每日快照累积 5 天后自动切换为真实快照口径。`);
+  if (series && series.source === 'real') {
+    lines.push(`说明：趋势图横轴为交易日，起点 ${SERIES_START}，每日按各标的真实收盘价 × 记录表当前持仓量计算，末点与记录表合计口径一致；每个交易日自动累积一条真实快照，有快照的日期直接采用快照值，未覆盖的交易日按收盘价折算补齐。`);
   }
   return {
     period: p.key,
@@ -479,7 +574,12 @@ async function manualRefresh() {
 
 function addItem(body) {
   const db = load();
-  const it = cleanItem(body || {}, '');
+  const src = { ...(body || {}) };
+  // 新增时同样支持公式：+N / -N 以 0 为基准，=... 直接求值
+  for (const k of NUM_FIELDS) {
+    if (src[k] !== undefined && src[k] !== null && String(src[k]).trim() !== '') src[k] = resolveCellValue(src[k], 0);
+  }
+  const it = cleanItem(src, '');
   db.items.push(it);
   save(db);
   return derive(db.items, db.settings).rows.find((r) => r.id === it.id);
@@ -490,11 +590,19 @@ function updateItem(id, body) {
   const db = load();
   const it = db.items.find((x) => x.id === id);
   if (!it) throw new Error('标的记录不存在');
+  const cur = derive(db.items, db.settings).rows.find((r) => r.id === id);
   for (const k of EDITABLE) {
     if (body && body[k] !== undefined) {
       if (k === 'category') it.category = CATEGORIES.includes(body[k]) ? body[k] : it.category;
       else if (['name', 'code', 'plan', 'gridStep', 'refIndex'].includes(k)) it[k] = String(body[k] == null ? '' : body[k]).slice(0, 60);
-      else it[k] = num(body[k]);
+      else {
+        // 公式输入：+N / -N 基于当前显示值做相对增减，=... 按四则运算求值
+        const baseVal =
+          k === 'costManual' ? (cur ? cur.costAmount : it.costManual)
+            : k === 'valueManual' ? (cur ? cur.marketValue : it.valueManual)
+              : it[k];
+        it[k] = resolveCellValue(body[k], baseVal);
+      }
     }
   }
   save(db);
