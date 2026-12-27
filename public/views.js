@@ -5574,9 +5574,9 @@ function dcaPieBlock(list, totalValue) {
   </div>`;
 }
 
-// 折线图：账户市值（曲线 + 面积）叠加成本基线，按所选周期抽样
+// 折线图：账户市值（曲线 + 面积）叠加成本基线，固定按天（逐日）绘制，不随日报/周报/月报/年报聚合
 function dcaLineBlock(rep) {
-  const pts = dcaSample(rep.points || [], S.dcaPeriod);
+  const pts = dcaDailyPoints(rep.points || []);
   if (pts.length < 2) return `<div class="empty">历史数据不足，需积累至少 2 个交易日</div>`;
   const W = 780;
   const H = 250;
@@ -5607,7 +5607,7 @@ function dcaLineBlock(rep) {
   const xlabels = Array.from({ length: xTicks }, (_, i) => {
     const idx = Math.round((i / (xTicks - 1)) * (pts.length - 1));
     const p = pts[idx];
-    const lbl = S.dcaPeriod === 'yearly' ? p.date.slice(0, 4) : p.date.slice(5);
+    const lbl = p.date.slice(5);
     return `<text x="${X(idx).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="dca-axis">${lbl}</text>`;
   }).join('');
   const first = vals[0];
@@ -5615,7 +5615,7 @@ function dcaLineBlock(rep) {
   const chg = lastV - first;
   return `<div class="dca-chart">
     <div class="dca-chart-meta">
-      <span>区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
+      <span><b class="dca-gran">按天</b>区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
       <span class="dca-legend-inline"><i class="dca-sw" style="background:#22d3ee"></i>总市值<i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本</span>
     </div>
     <svg viewBox="0 0 ${W} ${H}" class="dca-line" role="img" aria-label="账户市值趋势">
@@ -5629,28 +5629,21 @@ function dcaLineBlock(rep) {
       <circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.2" fill="#22d3ee"/>
       ${xlabels}
     </svg>
+    <div class="dca-chart-note">粒度：按天逐日绘制，共 ${pts.length} 个交易日（${esc(pts[0].date)} 至 ${esc(pts[pts.length - 1].date)}）；横轴为 MM-DD，不随报表周期选择聚合</div>
   </div>`;
 }
 
-// 按周期抽样：日=近 90 个交易日；周/月/年取每个周期末值
-function dcaSample(points, period) {
-  if (!points.length) return [];
-  if (period === 'daily') return points.slice(-90);
-  const keyOf = (d) => {
-    if (period === 'monthly') return d.slice(0, 7);
-    if (period === 'yearly') return d.slice(0, 4);
-    const dt = new Date(`${d}T00:00:00`);
-    const shift = (dt.getDay() + 6) % 7;
-    dt.setDate(dt.getDate() - shift);
-    return dt.toISOString().slice(0, 10);
-  };
+// 折线图数据：固定按天（逐日）绘制，仅按日期升序去重，不再按周/月/年聚合成周期末值
+function dcaDailyPoints(points) {
+  if (!points || !points.length) return [];
+  const seen = new Set();
   const out = [];
-  let cur = null;
-  points.forEach((p) => {
-    const k = keyOf(p.date);
-    if (!cur || cur.k !== k) { cur = { k, p }; out.push(cur); } else { cur.p = p; }
+  points.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).forEach((p) => {
+    if (!p || !p.date || seen.has(p.date)) return;
+    seen.add(p.date);
+    out.push(p);
   });
-  return out.map((x) => x.p);
+  return out;
 }
 
 function dcaContribTable(b) {
