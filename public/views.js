@@ -2001,7 +2001,7 @@ function render() {
   renderTop();
   renderPulseTheme();
   countdown();
-  const map = { overview, sentiment: sentimentView, dragon: dragonView, strategy: strategiesView, intel: newsList, capital: capitalView, pipeline: pipelineView, trades: tradesView, live: liveView };
+  const map = { overview, sentiment: sentimentView, dragon: dragonView, strategy: strategiesView, intel: newsList, capital: capitalView, pipeline: pipelineView, trades: tradesView, live: liveView, dca: dcaView };
   $('#view').innerHTML = (map[S.view] || overview)();
   // 情绪周期 + 板块量能信息带只在市场总览展示，其他页面不占用顶部视野
   const topStack = document.querySelector('.top-stack');
@@ -2009,6 +2009,8 @@ function render() {
   if (S.view === 'strategy') loadMiniCharts().catch(() => {});
   // 进入实盘交易页时立刻取一次实时报价，避免首屏沿用上一轮采集的现价
   if (S.view === 'trades') refreshOpenQuotes().catch(() => {});
+  // 长期定投：进入页面时拉取账本快照（含行情刷新状态）
+  if (S.view === 'dca' && !S.dca && !S.dcaLoading) loadDca().catch(() => {});
   if (S.poolFocus && S.view === 'strategy') {
     const el = document.getElementById('poolSection');
     if (el) {
@@ -5299,6 +5301,511 @@ document.addEventListener('click', async (e) => {
   }
   const del = e.target.closest('[data-live-del]');
   if (del) await deleteLive(del.dataset.liveDel);
+});
+
+/* ================= 长期定投：个人定投记录表 + 周期报表 ================= */
+const DCA_PERIODS = [{ k: 'daily', t: '每日' }, { k: 'weekly', t: '每周' }, { k: 'monthly', t: '每月' }, { k: 'yearly', t: '每年' }];
+const DCA_TABS = [{ k: 'book', t: '持仓明细' }, { k: 'perf', t: '表现分析' }, { k: 'report', t: '周期报告' }];
+const DCA_CATS = ['债券', '黄金', '股票', '现金', '其他'];
+const DCA_COLORS = ['#22d3ee', '#8b9dff', '#f5a524', '#34d399', '#f472b6', '#60a5fa', '#a78bfa', '#fb7185', '#facc15', '#2dd4bf'];
+
+function dcaNum(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+function dcaMoney(v) { return dcaNum(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function dcaShort(v) { const n = dcaNum(v); return Math.abs(n) >= 10000 ? `${(n / 10000).toFixed(2)} 万` : dcaMoney(n); }
+function dcaSigned(v) { const n = dcaNum(v); return `${n > 0 ? '+' : ''}${dcaMoney(n)}`; }
+function dcaPct(v) { const n = dcaNum(v); return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`; }
+function dcaTone(v) { const n = dcaNum(v); return n > 0 ? 'up' : n < 0 ? 'down' : 'flat'; }
+function dcaWhen(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '尚未刷新';
+  const d = new Date(t);
+  const pad = (x) => String(x).padStart(2, '0');
+  const diff = Math.max(0, Date.now() - t);
+  const rel = diff < 60000 ? '刚刚' : diff < 3600000 ? `${Math.floor(diff / 60000)} 分钟前`
+    : diff < 86400000 ? `${Math.floor(diff / 3600000)} 小时前` : `${Math.floor(diff / 86400000)} 天前`;
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}（${rel}）`;
+}
+
+async function dcaReq(path, options) {
+  const res = await fetch(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `接口异常 ${res.status}`);
+  return data;
+}
+
+async function loadDca() {
+  if (S.dcaLoading) return;
+  S.dcaLoading = true;
+  try {
+    S.dca = await api('/api/dca');
+  } catch (err) {
+    toast(`定投账本读取失败：${err.message}`);
+  } finally {
+    S.dcaLoading = false;
+  }
+  if (S.view === 'dca') render();
+}
+
+async function loadDcaReport(period) {
+  const per = period || S.dcaPeriod;
+  if (S.dcaReportLoading) return;
+  S.dcaReportLoading = true;
+  if (!S.dcaReportTried) S.dcaReportTried = {};
+  S.dcaReportTried[per] = true;
+  try {
+    S.dcaReport = await dcaReq(`/api/dca/report?period=${encodeURIComponent(per)}`);
+  } catch (err) {
+    toast(`报表生成失败：${err.message}`);
+  } finally {
+    S.dcaReportLoading = false;
+  }
+  if (S.view === 'dca') render();
+}
+
+// 报表按周期懒加载：渲染期不直接请求，推迟到下一个宏任务，避免渲染-请求互相触发
+function dcaEnsureReport() {
+  const per = S.dcaPeriod;
+  if (S.dcaTab === 'book' || S.dcaReportLoading) return;
+  if (S.dcaReport && S.dcaReport.period === per) return;
+  if (S.dcaReportTried && S.dcaReportTried[per]) return;
+  setTimeout(() => { loadDcaReport(per).catch(() => {}); }, 0);
+}
+
+function dcaDraftVal(k) { return S.dcaDraft && S.dcaDraft[k] != null ? S.dcaDraft[k] : ''; }
+
+/* ---------- 视图 ---------- */
+function dcaView() {
+  const d = S.dca;
+  if (!d) {
+    return `<div class="card"><div class="card-h"><div class="card-t">长期定投</div><div class="card-s">个人定投记录表 · 周期报表</div></div><div class="empty">正在读取定投账本…</div></div>`;
+  }
+  dcaEnsureReport();
+  return `<div class="dca">${dcaHero(d)}${dcaKpis(d)}${dcaTabBar()}${dcaTabBody(d)}</div>`;
+}
+
+function dcaHero(d) {
+  const at = d.refreshedAt;
+  const next = d.nextRefreshAt;
+  const err = d.refreshError ? `<span class="dca-warn" title="${esc(d.refreshError)}">行情刷新异常</span>` : '';
+  return `<section class="card dca-hero">
+    <div class="dca-hero-l">
+      <div class="dca-plan">${esc(d.name || '长期定投')}</div>
+      <div class="dca-note">${esc(d.note || '')}</div>
+    </div>
+    <div class="dca-hero-r">
+      <div class="dca-refresh-line"><i class="dca-live"></i>数据最后刷新 <b>${esc(dcaWhen(at))}</b> ${err}</div>
+      <div class="dca-refresh-sub">行情每 ${Math.round((d.refreshIntervalMs || 3600000) / 60000)} 分钟自动刷新${next ? ` · 下次 ${esc(dcaWhen(next).replace(/（.*）/, ''))}` : ''}${d.snapshotDays ? ` · 已积累 ${d.snapshotDays} 天快照` : ''}</div>
+      <button class="btn sm" data-dca-refresh>立即刷新行情</button>
+    </div>
+  </section>`;
+}
+
+function dcaKpis(d) {
+  const s = d.summary || {};
+  const cards = [
+    { l: '总市值', v: dcaShort(s.totalValue), s: `${s.count || 0} 个标的`, tone: '' },
+    { l: '投入成本', v: dcaShort(s.totalCost), s: `底仓目标 ${dcaShort(s.totalBase)}`, tone: '' },
+    { l: '累计盈亏', v: dcaSigned(s.totalProfit), s: dcaPct(s.totalProfitPct), tone: dcaTone(s.totalProfit) },
+    { l: '已收分红', v: dcaMoney(s.totalDividend), s: '累计现金分红', tone: 'flat' },
+    { l: dcaNum(s.gapToBase) >= 0 ? '距底仓空间' : '超出底仓', v: dcaShort(Math.abs(dcaNum(s.gapToBase))), s: `占目标 ${dcaPct(s.totalBase > 0 ? (s.totalValue / s.totalBase) * 100 : 0)}`, tone: '' }
+  ];
+  return `<div class="dca-kpis">${cards.map((c) => `<div class="dca-kpi"><div class="dca-kpi-l">${c.l}</div><div class="dca-kpi-v ${c.tone}">${c.v}</div><div class="dca-kpi-s">${c.s}</div></div>`).join('')}</div>`;
+}
+
+function dcaTabBar() {
+  const per = S.dcaTab === 'book' ? '' : `<div class="dca-periods">${DCA_PERIODS.map((p) => `<button class="dca-p ${S.dcaPeriod === p.k ? 'on' : ''}" data-dca-period="${p.k}">${p.t}</button>`).join('')}</div>`;
+  return `<div class="dca-tabs"><div class="dca-tabs-l">${DCA_TABS.map((t) => `<button class="dca-tab ${S.dcaTab === t.k ? 'on' : ''}" data-dca-tab="${t.k}">${t.t}</button>`).join('')}</div>${per}</div>`;
+}
+
+function dcaTabBody(d) {
+  if (S.dcaTab === 'perf') return dcaPerfView(d);
+  if (S.dcaTab === 'report') return dcaReportView(d);
+  return dcaBookView(d);
+}
+
+/* ---------- 持仓明细（可编辑记录表） ---------- */
+function dcaInp(it, field, w, opts) {
+  const o = opts || {};
+  const raw = o.val != null ? o.val : it[field];
+  const val = raw == null ? '' : raw;
+  const tip = o.tip ? ` title="${esc(o.tip)}"` : '';
+  return `<input class="dca-i${o.cls ? ` ${o.cls}` : ''}" style="width:${w}px" data-dca-field="${field}" data-dca-id="${it.id}" data-dca-was="${esc(val)}" inputmode="${o.mode || 'text'}" value="${esc(val)}"${tip}>`;
+}
+function dcaCatSel(it) {
+  return `<select class="dca-i dca-sel" data-dca-field="category" data-dca-id="${it.id}">${DCA_CATS.map((c) => `<option ${c === it.category ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
+}
+
+function dcaBookView(d) {
+  const items = d.items || [];
+  const s = d.summary || {};
+  const rows = items.map((it) => `<tr>
+    <td>${dcaCatSel(it)}</td>
+    <td>${dcaInp(it, 'name', 100)}</td>
+    <td>${dcaInp(it, 'code', 62)}</td>
+    <td>${dcaInp(it, 'plan', 118)}</td>
+    <td>${dcaInp(it, 'gridStep', 62)}</td>
+    <td>${dcaInp(it, 'refIndex', 82)}</td>
+    <td class="num dca-price" title="${it.quotable ? `行情刷新于 ${esc(dcaWhen(it.priceAt))}` : '手动维护，不参与行情刷新'}">${it.quotable ? (it.price == null ? '--' : n2(it.price)) : '—'}</td>
+    <td>${dcaInp(it, 'costPrice', 74, { mode: 'decimal' })}</td>
+    <td>${dcaInp(it, 'shares', 66, { mode: 'decimal' })}</td>
+    <td>${dcaInp(it, 'costManual', 92, { mode: 'decimal', cls: 'dca-auto', val: it.costAmount, tip: '按成本价×股数自动计算；手动改这里则以你填的金额为准，清空恢复自动' })}</td>
+    <td>${dcaInp(it, 'valueManual', 96, { mode: 'decimal', cls: 'dca-auto', val: it.marketValue, tip: it.quotable ? '每 60 分钟按现价×股数刷新；手动改这里则固定为手动持仓量，清空恢复自动' : '无行情标的，按手动持仓量计算' })}</td>
+    <td class="num ${dcaTone(it.profit)}" title="市值 ${dcaMoney(it.marketValue)} · 成本 ${dcaMoney(it.costAmount)}">${dcaSigned(it.profit)}</td>
+    <td class="num ${dcaTone(it.profit)}">${dcaPct(it.profitPct)}</td>
+    <td>${dcaInp(it, 'dividend', 74, { mode: 'decimal' })}</td>
+    <td>${dcaInp(it, 'basePosition', 84, { mode: 'decimal' })}</td>
+    <td>${dcaInp(it, 'positionCap', 84, { mode: 'decimal' })}</td>
+    <td class="num ${dcaNum(it.gapToBase) <= 0 ? 'down' : ''}" title="距持仓上限 ${dcaMoney(it.gapToCap)}">${dcaMoney(it.gapToBase)}</td>
+    <td>${dcaInp(it, 'targetPct', 60, { mode: 'decimal' })}</td>
+    <td class="num">${n2(it.latestPct)}%</td>
+    <td class="dca-ops"><button class="icon-btn dca-del" data-dca-del="${it.id}" title="删除该标的">✕</button></td>
+  </tr>`).join('');
+
+  const total = `<tr class="dca-total">
+    <td>合计</td><td colspan="8">${items.length} 个标的 · 现价自动取行情</td>
+    <td class="num">${dcaMoney(s.totalCost)}</td><td class="num">${dcaMoney(s.totalValue)}</td>
+    <td class="num ${dcaTone(s.totalProfit)}">${dcaSigned(s.totalProfit)}</td>
+    <td class="num ${dcaTone(s.totalProfit)}">${dcaPct(s.totalProfitPct)}</td>
+    <td class="num">${dcaMoney(s.totalDividend)}</td>
+    <td class="num">${dcaMoney(s.totalBase)}</td><td class="num">${dcaMoney(s.totalCap)}</td>
+    <td class="num">${dcaMoney(s.gapToBase)}</td>
+    <td class="num">${n2(s.totalTargetPct)}</td><td class="num">100.00%</td><td></td>
+  </tr>`;
+
+  return `<section class="card">
+    <div class="card-h"><div class="card-t">定投记录表</div><div class="card-s">成本价、股数、持仓量、分红、底仓、目标占比可直接修改，改完即时保存</div></div>
+    <div class="st-table-wrap dca-wrap">
+      <table class="st-table dca-table">
+        <thead><tr>
+          <th>分类</th><th>标的</th><th>编码</th><th>定投计划</th><th>网格步长</th><th>参考指标</th><th class="num">现价</th>
+          <th>成本价</th><th>股数</th><th class="num">成本金额</th><th class="num">最新持仓量</th><th class="num">盈亏</th><th class="num">盈亏%</th>
+          <th>已收分红</th><th>底仓</th><th>持仓上限</th><th class="num">距底仓</th><th>目标占比</th><th class="num">最新占比</th><th></th>
+        </tr></thead>
+        <tbody>${rows}${total}</tbody>
+      </table>
+    </div>
+    ${dcaAddForm()}
+  </section>`;
+}
+
+function dcaAddForm() {
+  const f = (k, label, w) => `<label class="dca-af"><span>${label}</span><input data-dca-draft="${k}" inputmode="text" style="width:${w}px" value="${esc(dcaDraftVal(k))}"></label>`;
+  return `<div class="dca-add">
+    <div class="dca-add-h">新增标的</div>
+    <div class="dca-add-row">
+      <label class="dca-af"><span>分类</span><select data-dca-draft="category">${DCA_CATS.map((c) => `<option ${dcaDraftVal('category') === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      ${f('name', '标的', 110)}${f('code', '编码', 70)}${f('plan', '定投计划', 130)}${f('gridStep', '网格步长', 70)}${f('refIndex', '参考指标', 90)}
+      ${f('costPrice', '成本价', 80)}${f('shares', '股数', 70)}${f('costManual', '成本金额', 90)}${f('valueManual', '最新持仓量', 96)}${f('basePosition', '底仓', 90)}${f('positionCap', '持仓上限', 90)}${f('targetPct', '目标占比', 70)}
+      <button class="btn primary sm" data-dca-add>添加</button>
+    </div>
+  </div>`;
+}
+
+/* ---------- 表现分析 ---------- */
+function dcaPerfView(d) {
+  const s = d.summary || {};
+  const rep = S.dcaReport && S.dcaReport.period === S.dcaPeriod ? S.dcaReport : null;
+  const pieSrc = S.dcaPieMode === 'item'
+    ? (d.items || []).filter((x) => x.marketValue > 0).map((x) => ({ name: x.name, value: x.marketValue, pct: x.latestPct })).sort((a, b) => b.value - a.value)
+    : (s.byCategory || []).map((c) => ({ name: c.category, value: c.value, pct: c.pct }));
+  const latest = rep && rep.buckets && rep.buckets.length ? rep.buckets[0] : null;
+  return `<div class="dca-perf">
+    <section class="card">
+      <div class="card-h"><div class="card-t">市值结构</div>
+        <div class="dca-pie-switch">
+          <button class="dca-p ${S.dcaPieMode === 'category' ? 'on' : ''}" data-dca-pie="category">按分类</button>
+          <button class="dca-p ${S.dcaPieMode === 'item' ? 'on' : ''}" data-dca-pie="item">按标的</button>
+        </div>
+      </div>
+      ${dcaPieBlock(pieSrc, s.totalValue)}
+    </section>
+    <section class="card">
+      <div class="card-h"><div class="card-t">账户趋势</div><div class="card-s">${rep ? esc(rep.sourceLabel || '') : '正在生成…'}</div></div>
+      ${rep ? dcaLineBlock(rep) : `<div class="empty">正在计算账户历史净值…</div>`}
+    </section>
+    <section class="card dca-span2">
+      <div class="card-h"><div class="card-t">标的表现（${esc((rep && rep.periodLabel) || '本周')}）</div><div class="card-s">按区间市值变化排序，手动标的按录入持仓量计</div></div>
+      ${latest ? dcaContribTable(latest) : `<div class="empty">暂无区间数据</div>`}
+    </section>
+  </div>`;
+}
+
+function dcaPieBlock(list, totalValue) {
+  const sum = list.reduce((a, b) => a + dcaNum(b.value), 0) || 1;
+  const parts = [];
+  let ang = -Math.PI / 2;
+  const cx = 110;
+  const cy = 110;
+  const r = 92;
+  const ir = 58;
+  if (list.length === 1) {
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="${(r + ir) / 2}" fill="none" stroke="${DCA_COLORS[0]}" stroke-width="${r - ir}" opacity=".9"></circle>`);
+  } else {
+    list.forEach((it, i) => {
+      if (!(dcaNum(it.value) > 0)) return;
+      const a = (dcaNum(it.value) / sum) * Math.PI * 2;
+      const a0 = ang;
+      const a1 = ang + a;
+      ang = a1;
+      const large = a > Math.PI ? 1 : 0;
+      const d = [
+        `M ${(cx + r * Math.cos(a0)).toFixed(2)} ${(cy + r * Math.sin(a0)).toFixed(2)}`,
+        `A ${r} ${r} 0 ${large} 1 ${(cx + r * Math.cos(a1)).toFixed(2)} ${(cy + r * Math.sin(a1)).toFixed(2)}`,
+        `L ${(cx + ir * Math.cos(a1)).toFixed(2)} ${(cy + ir * Math.sin(a1)).toFixed(2)}`,
+        `A ${ir} ${ir} 0 ${large} 0 ${(cx + ir * Math.cos(a0)).toFixed(2)} ${(cy + ir * Math.sin(a0)).toFixed(2)}`,
+        'Z'
+      ].join(' ');
+      parts.push(`<path d="${d}" fill="${DCA_COLORS[i % DCA_COLORS.length]}" fill-opacity=".85" stroke="rgba(6,10,18,.6)" stroke-width="1"><title>${esc(it.name)} ${((dcaNum(it.value) / sum) * 100).toFixed(2)}%</title></path>`);
+    });
+  }
+  const legend = list.map((it, i) => `<div class="dca-lg">
+      <i style="background:${DCA_COLORS[i % DCA_COLORS.length]}"></i>
+      <span class="dca-lg-n" title="${esc(it.name)}">${esc(it.name)}</span>
+      <span class="dca-lg-p">${((dcaNum(it.value) / sum) * 100).toFixed(2)}%</span>
+      <span class="dca-lg-v">${dcaShort(it.value)}</span>
+    </div>`).join('');
+  return `<div class="dca-pie">
+    <svg viewBox="0 0 220 220" class="dca-pie-svg" role="img" aria-label="市值结构饼图">
+      ${parts.join('')}
+      <text x="${cx}" y="${cy - 6}" text-anchor="middle" class="dca-pie-t1">总市值</text>
+      <text x="${cx}" y="${cy + 16}" text-anchor="middle" class="dca-pie-t2">${esc(dcaShort(totalValue))}</text>
+    </svg>
+    <div class="dca-legend">${legend}</div>
+  </div>`;
+}
+
+// 折线图：账户市值（曲线 + 面积）叠加成本基线，按所选周期抽样
+function dcaLineBlock(rep) {
+  const pts = dcaSample(rep.points || [], S.dcaPeriod);
+  if (pts.length < 2) return `<div class="empty">历史数据不足，需积累至少 2 个交易日</div>`;
+  const W = 780;
+  const H = 250;
+  const pl = 62;
+  const pr = 14;
+  const pt = 14;
+  const pb = 26;
+  const vals = pts.map((p) => dcaNum(p.total));
+  const costVals = pts.map((p) => dcaNum(p.cost)).filter((v) => v > 0);
+  const allv = vals.concat(costVals.length ? costVals : vals);
+  let min = Math.min(...allv);
+  let max = Math.max(...allv);
+  const span = max - min || max * 0.02 || 1;
+  min -= span * 0.14;
+  max += span * 0.14;
+  const X = (i) => pl + (i / Math.max(1, pts.length - 1)) * (W - pl - pr);
+  const Y = (v) => pt + (1 - (v - min) / (max - min || 1)) * (H - pt - pb);
+  const line = vals.map((v, i) => `${i ? 'L' : 'M'} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
+  const area = `${line} L ${X(pts.length - 1).toFixed(1)} ${(H - pb).toFixed(1)} L ${pl} ${(H - pb).toFixed(1)} Z`;
+  const costLine = costVals.length ? pts.map((p, i) => `${i ? 'L' : 'M'} ${X(i).toFixed(1)} ${Y(dcaNum(p.cost)).toFixed(1)}`).join(' ') : '';
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((g) => {
+    const v = max - (max - min) * g;
+    const y = pt + (H - pt - pb) * g;
+    return `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="rgba(31,44,67,.85)" stroke-width="1"/>
+      <text x="${pl - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="dca-axis">${(v / 10000).toFixed(1)}万</text>`;
+  }).join('');
+  const xTicks = 6;
+  const xlabels = Array.from({ length: xTicks }, (_, i) => {
+    const idx = Math.round((i / (xTicks - 1)) * (pts.length - 1));
+    const p = pts[idx];
+    const lbl = S.dcaPeriod === 'yearly' ? p.date.slice(0, 4) : p.date.slice(5);
+    return `<text x="${X(idx).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="dca-axis">${lbl}</text>`;
+  }).join('');
+  const first = vals[0];
+  const lastV = vals[vals.length - 1];
+  const chg = lastV - first;
+  return `<div class="dca-chart">
+    <div class="dca-chart-meta">
+      <span>区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
+      <span class="dca-legend-inline"><i class="dca-sw" style="background:#22d3ee"></i>总市值<i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" class="dca-line" role="img" aria-label="账户市值趋势">
+      <defs><linearGradient id="dcaFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#22d3ee" stop-opacity=".28"/><stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+      </linearGradient></defs>
+      ${grid}
+      <path d="${area}" fill="url(#dcaFill)"/>
+      ${costLine ? `<path d="${costLine}" fill="none" stroke="#8b9dff" stroke-width="1.2" stroke-dasharray="5 4" opacity=".8"/>` : ''}
+      <path d="${line}" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.2" fill="#22d3ee"/>
+      ${xlabels}
+    </svg>
+  </div>`;
+}
+
+// 按周期抽样：日=近 90 个交易日；周/月/年取每个周期末值
+function dcaSample(points, period) {
+  if (!points.length) return [];
+  if (period === 'daily') return points.slice(-90);
+  const keyOf = (d) => {
+    if (period === 'monthly') return d.slice(0, 7);
+    if (period === 'yearly') return d.slice(0, 4);
+    const dt = new Date(`${d}T00:00:00`);
+    const shift = (dt.getDay() + 6) % 7;
+    dt.setDate(dt.getDate() - shift);
+    return dt.toISOString().slice(0, 10);
+  };
+  const out = [];
+  let cur = null;
+  points.forEach((p) => {
+    const k = keyOf(p.date);
+    if (!cur || cur.k !== k) { cur = { k, p }; out.push(cur); } else { cur.p = p; }
+  });
+  return out.map((x) => x.p);
+}
+
+function dcaContribTable(b) {
+  const row = (arr, tone) => (arr || []).map((x) => `<tr>
+      <td>${esc(x.name)}</td><td>${esc(x.category || '')}</td>
+      <td class="num">${dcaMoney(x.from)}</td><td class="num">${dcaMoney(x.to)}</td>
+      <td class="num ${tone}">${dcaSigned(x.change)}</td>
+      <td class="num ${tone}">${dcaPct(x.from > 0 ? (x.change / x.from) * 100 : 0)}</td>
+    </tr>`).join('');
+  return `<div class="st-table-wrap">
+    <table class="st-table dca-ctable">
+      <thead><tr><th>标的</th><th>分类</th><th class="num">期初市值</th><th class="num">期末市值</th><th class="num">区间变化</th><th class="num">变化率</th></tr></thead>
+      <tbody>
+        <tr class="dca-sub"><td colspan="6">贡献前列</td></tr>${row(b.top, 'up') || '<tr><td colspan="6" class="empty">—</td></tr>'}
+        <tr class="dca-sub"><td colspan="6">拖累前列</td></tr>${row(b.bottom, 'down') || '<tr><td colspan="6" class="empty">—</td></tr>'}
+      </tbody>
+    </table>
+  </div>`;
+}
+
+/* ---------- 周期报告 ---------- */
+function dcaReportView(d) {
+  const rep = S.dcaReport && S.dcaReport.period === S.dcaPeriod ? S.dcaReport : null;
+  if (!rep) {
+    return `<section class="card"><div class="card-h"><div class="card-t">${esc((DCA_PERIODS.find((p) => p.k === S.dcaPeriod) || {}).t || '')}投资报告</div></div><div class="empty">正在生成投资报告…</div></section>`;
+  }
+  const buckets = rep.buckets || [];
+  const latest = buckets[0];
+  const lines = (rep.lines || []).map((t) => `<p>${esc(t)}</p>`).join('');
+  const rows = buckets.map((b) => `<tr>
+      <td>${esc(b.label)}</td>
+      <td class="num">${dcaMoney(b.startTotal)}</td>
+      <td class="num">${dcaMoney(b.endTotal)}</td>
+      <td class="num ${dcaTone(b.change)}">${dcaSigned(b.change)}</td>
+      <td class="num ${dcaTone(b.change)}">${dcaPct(b.changePct)}</td>
+      <td class="dca-btop">${esc(((b.top || [])[0] || {}).name || '—')}</td>
+      <td class="dca-bbot">${esc(((b.bottom || [])[0] || {}).name || '—')}</td>
+    </tr>`).join('');
+  const badge = latest ? `<span class="dca-badge">本期 ${dcaSigned(latest.change)}</span>` : '';
+  return `<div class="dca-report">
+    <section class="card">
+      <div class="card-h">
+        <div class="card-t">${esc(rep.periodLabel)}投资报告 ${badge}</div>
+        <div class="card-s">${esc(rep.sourceLabel || '')} · 统计口径 ${esc(rep.unit || '')}${rep.source === 'estimate' ? ' · 估算' : ''}</div>
+      </div>
+      <div class="dca-report-body">${lines || '<div class="empty">暂无报告内容</div>'}</div>
+    </section>
+    <section class="card">
+      <div class="card-h"><div class="card-t">${esc(rep.periodLabel)}明细</div><div class="card-s">最近 ${buckets.length} 个周期，贡献/拖累取该周期变化最大的标的</div></div>
+      <div class="st-table-wrap">
+        <table class="st-table dca-ctable">
+          <thead><tr><th>周期</th><th class="num">期初市值</th><th class="num">期末市值</th><th class="num">区间变化</th><th class="num">变化率</th><th>最大贡献</th><th>最大拖累</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7" class="empty">暂无数据</td></tr>'}</tbody>
+        </table>
+      </div>
+    </section>
+  </div>`;
+}
+
+/* ---------- 交互 ---------- */
+async function dcaPatch(id, patch) {
+  try {
+    const r = await dcaReq(`/api/dca/items/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch)
+    });
+    S.dca = r.data;
+    render();
+    toast('已保存');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function dcaAddItem() {
+  const dr = S.dcaDraft || {};
+  if (!String(dr.name || '').trim()) { toast('请先填写标的名称'); return; }
+  try {
+    const r = await dcaReq('/api/dca/items', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dr)
+    });
+    S.dca = r.data;
+    S.dcaDraft = null;
+    render();
+    toast('已新增标的');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function dcaDeleteItem(id) {
+  const it = ((S.dca && S.dca.items) || []).find((x) => x.id === id);
+  const name = it ? it.name : '该标的';
+  if (!window.confirm(`确认删除「${name}」这条定投记录？此操作只影响本表，不影响其他模块数据。`)) return;
+  try {
+    const r = await dcaReq(`/api/dca/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    S.dca = r.data;
+    render();
+    toast('已删除');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function dcaRefreshPrices() {
+  try {
+    toast('正在刷新行情…');
+    const r = await dcaReq('/api/dca/refresh', { method: 'POST' });
+    S.dca = r.data || S.dca;
+    S.dcaReport = null;
+    S.dcaReportTried = {};
+    render();
+    const bad = (r.failed || []).length;
+    toast(r.error ? `刷新失败：${r.error}` : `已刷新 ${r.updated || 0} 个标的现价${bad ? `，${bad} 个未取到行情` : ''}`);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-dca-tab]');
+  if (tab) {
+    S.dcaTab = tab.dataset.dcaTab;
+    render();
+    if (S.dcaTab !== 'book') dcaEnsureReport();
+    return;
+  }
+  const per = e.target.closest('[data-dca-period]');
+  if (per) {
+    S.dcaPeriod = per.dataset.dcaPeriod;
+    S.dcaReport = null;
+    render();
+    dcaEnsureReport();
+    return;
+  }
+  const pie = e.target.closest('[data-dca-pie]');
+  if (pie) { S.dcaPieMode = pie.dataset.dcaPie; render(); return; }
+  if (e.target.closest('[data-dca-refresh]')) { dcaRefreshPrices(); return; }
+  if (e.target.closest('[data-dca-add]')) { dcaAddItem(); return; }
+  const del = e.target.closest('[data-dca-del]');
+  if (del) { dcaDeleteItem(del.dataset.dcaDel); }
+});
+
+document.addEventListener('input', (e) => {
+  const d = e.target.closest('[data-dca-draft]');
+  if (!d) return;
+  if (!S.dcaDraft) S.dcaDraft = {};
+  S.dcaDraft[d.dataset.dcaDraft] = d.value;
+});
+
+document.addEventListener('change', (e) => {
+  const f = e.target.closest('[data-dca-field]');
+  if (!f) return;
+  const v = String(f.value).trim();
+  if (v === String(f.dataset.dcaWas || '')) return; // 派生值未改动时不落库，避免把自动计算固化成手动值
+  dcaPatch(f.dataset.dcaId, { [f.dataset.dcaField]: v });
 });
 
 /* ================= 启动（放在文件末尾：确保所有 const/let 已初始化，避免渲染时命中暂时性死区） ================= */

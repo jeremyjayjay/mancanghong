@@ -6,6 +6,7 @@ const NAV = [
   { id: 'dragon', label: '龙头池', icon: 'crown' },
   { id: 'strategy', label: '战法中心', icon: 'crosshair' },
   { id: 'live', label: '实盘记录', icon: 'target' },
+  { id: 'dca', label: '长期定投', icon: 'layers' },
   { id: 'trades', label: '模拟交易', icon: 'wallet' },
   { id: 'intel', label: '情报中心', icon: 'newspaper' },
   { id: 'capital', label: '资金板块', icon: 'bar-chart-3' },
@@ -23,6 +24,7 @@ const S = {
   tradeTab: 'detail', trevPeriod: 'week', trevDate: null, trev: null, trevLoading: false, trevAi: null, trevAiLoading: false,
   live: null, liveTab: 'positions', liveOpsStrategy: '涨停回调战法', liveOpsPage: 1, liveOpsPageSize: 10, orderPadStrategy: '涨停回调战法', reviewPeriod: 'week', reviewStrategy: 'all', review: null, reviewLoading: false,
   aiReview: null, aiLoading: false,
+  dca: null, dcaTab: 'book', dcaPeriod: 'weekly', dcaReport: null, dcaLoading: false, dcaReportLoading: false, dcaDraft: null, dcaPieMode: 'category',
   lastUpdated: null, signalsUpdatedAt: null, loading: false
 };
 

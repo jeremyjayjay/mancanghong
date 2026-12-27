@@ -23,6 +23,7 @@ const { miniKlines } = require('./src/sources/board');
 const { fetchQuotes, fetchKlineSina, fetchMinuteKline, fetchMinuteKlineEastmoney, fetchTodayMinute } = require('./src/sources/market');
 const { state } = require('./src/store');
 const live = require('./src/live');
+const dca = require('./src/dca');
 const simreview = require('./src/simreview');
 
 const PORT = Number(process.env.PORT || 8000);
@@ -361,6 +362,52 @@ async function handleApi(req, res, url) {
       return sendJson(res, 502, { error: `行情获取失败：${err.message}` });
     }
   }
+  // ---- 长期定投账本 ----
+  if (req.method === 'GET' && p === '/api/dca') {
+    return sendJson(res, 200, dca.snapshot());
+  }
+  if (req.method === 'GET' && p === '/api/dca/report') {
+    const period = url.searchParams.get('period') || 'weekly';
+    return sendJson(res, 200, await dca.report(period, url.searchParams.get('force') === '1'));
+  }
+  if (req.method === 'POST' && p === '/api/dca/refresh') {
+    const r = await dca.manualRefresh();
+    return sendJson(res, 200, { ...r, data: dca.snapshot() });
+  }
+  if (req.method === 'POST' && p === '/api/dca/items') {
+    const body = await readBody(req);
+    if (!String((body && body.name) || '').trim()) return sendJson(res, 400, { error: '标的名称不能为空' });
+    try {
+      const item = dca.addItem(body);
+      return sendJson(res, 200, { item, data: dca.snapshot() });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+  if (p === '/api/dca/settings' && req.method === 'PATCH') {
+    const body = await readBody(req);
+    return sendJson(res, 200, { settings: dca.updateSettings(body), data: dca.snapshot() });
+  }
+  if (p.startsWith('/api/dca/items/')) {
+    const id = decodeURIComponent(p.split('/').pop());
+    if (req.method === 'PATCH') {
+      const body = await readBody(req);
+      try {
+        const item = dca.updateItem(id, body);
+        return sendJson(res, 200, { item, data: dca.snapshot() });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+    if (req.method === 'DELETE') {
+      try {
+        const r = dca.removeItem(id);
+        return sendJson(res, 200, { ...r, data: dca.snapshot() });
+      } catch (err) {
+        return sendJson(res, 404, { error: err.message });
+      }
+    }
+  }
   if (req.method === 'POST' && p === '/api/refresh') {
     const result = await manualRefresh();
     return sendJson(res, 200, { ...result, meta: meta() });
@@ -427,4 +474,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[quantum-ai] listening on 0.0.0.0:${PORT}`);
   start();
+  dca.startAutoRefresh();
 });
