@@ -333,6 +333,9 @@ async function refreshPrices(db, opts) {
 function recordSnapshot(db) {
   const { rows, summary } = derive(db.items, db.settings);
   const date = bjToday();
+  // 只在交易日（周一至周五）累积真实快照，周末与节假日不写入
+  const wday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (wday === 0 || wday === 6) return;
   const items = {};
   for (const r of rows) items[r.id] = r.marketValue;
   const row = { date, at: nowIso(), total: summary.totalValue, cost: summary.totalCost, profit: summary.totalProfit, items };
