@@ -1307,6 +1307,13 @@ body{font-size:var(--fs-sm);line-height:1.6;
 .dca-total td{background:#0a141f;border-top:1px solid #22314a;font-weight:650;color:var(--ink)}
 .dca-total td:first-child{color:var(--cyan)}
 
+/* 横向滚动时固定「分类 / 标的」两列 */
+.dca-table th:nth-child(1),.dca-table td:nth-child(1){position:sticky;left:0;z-index:2;background:#0b1421;width:78px;min-width:78px;max-width:78px}
+.dca-table th:nth-child(2),.dca-table td:nth-child(2){position:sticky;left:78px;z-index:2;background:#0b1421;width:116px;min-width:116px;max-width:116px;box-shadow:1px 0 0 #1a2740}
+.dca-table thead th:nth-child(1),.dca-table thead th:nth-child(2){background:#0a1420;z-index:3}
+.dca-table .dca-total td:nth-child(1),.dca-table .dca-total td:nth-child(2){background:#0a141f}
+.dca-table td:nth-child(2) .dca-i{width:100%}
+
 .dca-add{margin:14px 18px 18px;padding:12px 14px;border:1px dashed #24344c;border-radius:12px;background:rgba(255,255,255,.012)}
 .dca-add-h{font-size:12px;color:var(--muted);letter-spacing:.4px;margin-bottom:10px}
 .dca-add-row{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end}
