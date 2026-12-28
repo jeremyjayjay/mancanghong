@@ -343,6 +343,7 @@ function recordSnapshot(db) {
   db.snapshots.push(row);
   db.snapshots.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   db.snapshots = db.snapshots.slice(-400);
+  seriesCache = null;
 }
 
 const isoWeek = (dateStr) => {
@@ -354,90 +355,89 @@ const isoWeek = (dateStr) => {
   return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 };
 
-// 历史市值序列：优先用每日快照；快照不足 5 天时按当前持仓量 + 日 K 回溯估算（明确标注）
+// 历史市值序列：按记录表逐日快照取值，某日未更新表格时沿用最近一次保存的前值（前值延续）
 let seriesCache = null;
 async function dailySeries(db, force) {
   if (!force && seriesCache && Date.now() - seriesCache.at < 3 * 60 * 1000) return seriesCache.data;
   const { rows, summary } = derive(db.items, db.settings);
-  // 真实交易日：自 SERIES_START 起，各可报价标的日 K 日期并集（不含周末与节假日）
-  const quotable = rows.filter((r) => r.quotable && r.quoteCode);
-  const klMap = new Map();
-  await Promise.all(quotable.map(async (r) => {
-    try {
-      const arr = await fetchKlineCached(r.quoteCode, 120, 30 * 60 * 1000);
-      if (arr && arr.length) klMap.set(r.id, arr);
-    } catch (err) {
-      /* 单只失败不影响整条曲线 */
-    }
-  }));
-  const allDates = [...new Set([].concat(...[...klMap.values()].map((arr) => arr.map((x) => x.date))))];
   const today = bjToday();
   const isWorkday = (d) => {
     const w = new Date(`${d}T00:00:00Z`).getUTCDay();
     return w >= 1 && w <= 5;
   };
-  // 交易日集合：日 K 日期并集（自起点起）+ 今日（工作日），保证当日也能累计
-  const dates = [...new Set([...allDates.filter((d) => d >= SERIES_START), ...(isWorkday(today) ? [today] : [])])].sort();
-  const snapByDate = new Map();
-  (db.snapshots || []).forEach((sn) => {
-    if (sn && sn.date) snapByDate.set(sn.date, sn);
-  });
-  // 锚定口径：以表格当前市值（现价 × 当前股数 / 手动持仓量）为锚，
-  // 按当日收盘价 ÷ 最新收盘价缩放，保证末点与记录表合计一致
-  const anchors = new Map();
-  for (const r of quotable) {
-    const arr = klMap.get(r.id) || [];
-    const closes = arr.map((x) => ({ date: x.date, close: num(x.close) })).filter((x) => x.close > 0);
-    const last = closes.length ? closes[closes.length - 1].close : num(r.price);
-    anchors.set(r.id, { mv: num(r.marketValue), last, map: new Map(closes.map((x) => [x.date, x.close])) });
+  const snaps = (db.snapshots || [])
+    .filter((s) => s && s.date && s.date >= SERIES_START)
+    .slice()
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  // 交易日历：优先用各标的日 K 的日期集合（可过滤节假日），取不到时退回工作日序列
+  let cal = [];
+  try {
+    const codes = [...new Set(rows.filter((r) => r.quotable && r.quoteCode).map((r) => r.quoteCode))];
+    const arrs = await Promise.all(codes.slice(0, 12).map((c) => fetchKlineCached(c, 120, 30 * 60 * 1000).catch(() => [])));
+    cal = [...new Set([].concat(...arrs.map((arr) => (arr || []).map((x) => x.date))))].filter((d) => d >= SERIES_START);
+  } catch (err) {
+    cal = [];
   }
-  const manualRows = rows.filter((r) => !quotable.some((q) => q.id === r.id));
-  const dayList = dates.length ? dates : [bjToday()];
-  const points = dayList.map((date) => {
-    const snap = snapByDate.get(date);
+  const dates = [...new Set([...cal, ...snaps.map((s) => s.date), ...(isWorkday(today) ? [today] : [])])]
+    .filter((d) => isWorkday(d))
+    .sort();
+  if (!dates.length) dates.push(today);
+  const curItems = rows.reduce((acc, r) => {
+    acc[r.id] = r2(num(r.marketValue));
+    return acc;
+  }, {});
+  // 取某日数值：该日有快照用快照；否则沿用 <= 该日的最近一条快照；起点前无快照时按最早一条快照回填
+  const pickAt = (date) => {
+    let hit = null;
+    for (let i = snaps.length - 1; i >= 0; i -= 1) {
+      if (snaps[i].date <= date) {
+        hit = snaps[i];
+        break;
+      }
+    }
+    if (!hit && snaps.length) hit = snaps[0];
+    return hit;
+  };
+  const hasSnap = snaps.length > 0;
+  const points = dates.map((date) => {
+    const snap = pickAt(date);
     const items = {};
     let total = 0;
-    for (const r of quotable) {
-      const a = anchors.get(r.id);
-      let v;
-      const snapV = snap && snap.items ? num(snap.items[r.id]) : 0;
-      const closeToday = a ? a.map.get(date) : null;
-      if (snapV > 0) v = r2(snapV);
-      else if (a && closeToday && a.last > 0) v = r2((a.mv * closeToday) / a.last);
-      else v = r2(a ? a.mv : num(r.marketValue));
-      items[r.id] = v;
-      total += v;
-    }
-    for (const r of manualRows) {
-      items[r.id] = r2(num(r.marketValue));
+    for (const r of rows) {
+      // 无任何快照时用表格当前值（水平线），有快照时缺失该标的记为 0（该标的当日尚未建仓）
+      const v = !hasSnap
+        ? num(r.marketValue)
+        : snap && snap.items && snap.items[r.id] !== undefined ? num(snap.items[r.id]) : 0;
+      items[r.id] = r2(v);
       total += items[r.id];
     }
     const cost = snap && num(snap.cost) > 0 ? r2(num(snap.cost)) : r2(summary.totalCost);
-    return { date, total: r2(total), cost, items, snap: !!snap };
+    return { date, total: r2(total), cost, items, snap: !!(snap && snap.date === date), carried: !!(snap && snap.date !== date) };
   });
-  // 当日点以记录表当前合计为准，确保末点与表格口径完全一致
-  const tIdx = points.findIndex((p) => p.date === today);
-  if (tIdx >= 0) {
-    points[tIdx] = {
-      date: today,
-      total: r2(summary.totalValue),
-      cost: r2(summary.totalCost),
-      items: rows.reduce((acc, r) => {
-        acc[r.id] = r2(num(r.marketValue));
-        return acc;
-      }, {}),
-      snap: snapByDate.has(today)
-    };
-  }
+  // 当日点始终以记录表当前合计为准，保证与表格一致
+  const todayPoint = {
+    date: today,
+    total: r2(summary.totalValue),
+    cost: r2(summary.totalCost),
+    items: curItems,
+    snap: snaps.some((s) => s.date === today),
+    carried: false
+  };
+  const tIdx = points.findIndex((pt) => pt.date === today);
+  if (tIdx >= 0) points[tIdx] = todayPoint;
+  else if (isWorkday(today)) points.push(todayPoint);
   const data = {
-    source: 'real',
-    label: `真实行情 · 交易日收盘价 × 当前持仓（自 ${SERIES_START}）`,
+    source: 'snapshot',
+    label: `按记录表逐日快照 · 未更新沿用前值（自 ${SERIES_START}）`,
     start: SERIES_START,
+    hasSnap,
+    carriedDays: points.filter((pt) => pt.carried).length,
     points
   };
   seriesCache = { at: Date.now(), data };
   return data;
 }
+
 
 const PERIODS = {
   daily: { key: 'daily', label: '每日', groups: 20, unit: '日' },
@@ -500,6 +500,12 @@ function buildReport(db, periodKey) {
   });
   const latest = buckets[buckets.length - 1] || null;
 
+  // 折线元信息：总收益曲线 + 各标的曲线（按当前市值降序，顺序稳定便于图例与配色）
+  const curves = rows
+    .slice()
+    .sort((a, b) => num(b.marketValue) - num(a.marketValue))
+    .map((r) => ({ id: r.id, name: r.name || r.code, category: r.category, manual: !r.quotable || !(num(r.shares) > 0) }));
+
   // 品类结构
   const pie = rows.filter((r) => r.marketValue > 0).map((r) => ({ id: r.id, name: r.name || r.code, category: r.category, value: r.marketValue, pct: r.latestPct })).sort((a, b) => b.value - a.value);
 
@@ -535,8 +541,8 @@ function buildReport(db, periodKey) {
   if (worst && best && worst.id !== best.id) {
     lines.push(`标的表现：${best.name} 收益率 ${signedPct(best.profitPct)} 领跑，${worst.name} ${signedPct(worst.profitPct)} 最弱，需要重点复核其定投节奏与网格步长。`);
   }
-  if (series && series.source === 'real') {
-    lines.push(`说明：趋势图横轴为交易日，起点 ${SERIES_START}，每日按各标的真实收盘价 × 记录表当前持仓量计算，末点与记录表合计口径一致；每个交易日自动累积一条真实快照，有快照的日期直接采用快照值，未覆盖的交易日按收盘价折算补齐。`);
+  if (series && series.source === 'snapshot') {
+    lines.push(`说明：趋势图横轴为交易日，起点 ${SERIES_START}，每日数值取自记录表当日快照；某日未修改表格则沿用最近一次保存的前值，曲线不中断、不跳变；每次保存表格编辑会立即写入当日快照，当日点与记录表合计一致。`);
   }
   return {
     period: p.key,
@@ -544,6 +550,9 @@ function buildReport(db, periodKey) {
     unit: p.unit,
     source: series ? series.source : 'none',
     sourceLabel: srcLabel,
+    start: (series && series.start) || SERIES_START,
+    carriedDays: series ? series.carriedDays || 0 : 0,
+    curves,
     points: pts,
     buckets: buckets.slice().reverse(),
     pie,
@@ -584,6 +593,8 @@ function addItem(body) {
   }
   const it = cleanItem(src, '');
   db.items.push(it);
+  // 保存表格即写入当日快照，保证当日趋势点与表格一致
+  recordSnapshot(db);
   save(db);
   return derive(db.items, db.settings).rows.find((r) => r.id === it.id);
 }
@@ -608,6 +619,7 @@ function updateItem(id, body) {
       }
     }
   }
+  recordSnapshot(db);
   save(db);
   return derive(db.items, db.settings).rows.find((r) => r.id === id);
 }
@@ -617,6 +629,7 @@ function removeItem(id) {
   const before = db.items.length;
   db.items = db.items.filter((x) => x.id !== id);
   if (db.items.length === before) throw new Error('标的记录不存在');
+  recordSnapshot(db);
   save(db);
   return { removed: id };
 }

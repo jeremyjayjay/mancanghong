@@ -5579,29 +5579,52 @@ function dcaPieBlock(list, totalValue) {
   </div>`;
 }
 
-// 折线图：账户市值（曲线 + 面积）叠加成本基线，固定按天（逐日）绘制，不随日报/周报/月报/年报聚合
+// 折线图：总收益（账户总市值）+ 每个标的各一条曲线，固定按天（逐日）取点，未更新表格的日期沿用最近一次保存的前值
+const DCA_TOTAL_KEY = '__total__';
 function dcaLineBlock(rep) {
   const pts = dcaDailyPoints(rep.points || []);
-  if (pts.length < 2) return `<div class="empty">真实数据不足：需自 2026-12-25 起积累至少 2 个交易日（当前 ${pts.length} 个）</div>`;
+  if (pts.length < 2) {
+    return `<div class="empty">快照数据不足：需自 ${esc(String(rep.start || '2026-12-25'))} 起积累至少 2 个交易日（当前 ${pts.length} 个），保存记录表或刷新行情后逐日累积</div>`;
+  }
+  if (!S.dcaLineHidden || typeof S.dcaLineHidden !== 'object') S.dcaLineHidden = {};
+  const hid = S.dcaLineHidden;
+  const curvesAll = rep.curves && rep.curves.length
+    ? rep.curves
+    : [...new Set([].concat(...pts.map((x) => Object.keys(x.items || {}))))].map((id) => ({ id, name: id }));
+  const curves = curvesAll
+    .map((c, i) => {
+      const vals = pts.map((x) => dcaNum((x.items || {})[c.id]));
+      return { id: c.id, name: c.name || c.id, category: c.category, vals, max: Math.max(...vals), color: DCA_COLORS[i % DCA_COLORS.length] };
+    })
+    .filter((c) => c.max > 0);
+  const showTotal = !hid[DCA_TOTAL_KEY];
   const W = 780;
-  const H = 250;
+  const H = 268;
   const pl = 62;
   const pr = 14;
   const pt = 14;
   const pb = 26;
-  const vals = pts.map((p) => dcaNum(p.total));
-  const costVals = pts.map((p) => dcaNum(p.cost)).filter((v) => v > 0);
-  const allv = vals.concat(costVals.length ? costVals : vals);
-  let min = Math.min(...allv);
-  let max = Math.max(...allv);
-  const span = max - min || max * 0.02 || 1;
+  const vals = pts.map((x) => dcaNum(x.total));
+  const pool = [];
+  if (showTotal) pool.push(...vals);
+  curves.forEach((c) => {
+    if (!hid[c.id]) pool.push(...c.vals);
+  });
+  const costVals = pts.map((x) => dcaNum(x.cost)).filter((v) => v > 0);
+  const allv = pool.concat(costVals.length ? costVals : vals);
+  const base = allv.length ? allv : [0, 1];
+  let min = Math.min(...base);
+  let max = Math.max(...base);
+  if (!(max > min)) max = min + (Math.abs(min) * 0.02 || 1);
+  const span = max - min || 1;
   min -= span * 0.14;
   max += span * 0.14;
   const X = (i) => pl + (i / Math.max(1, pts.length - 1)) * (W - pl - pr);
   const Y = (v) => pt + (1 - (v - min) / (max - min || 1)) * (H - pt - pb);
-  const line = vals.map((v, i) => `${i ? 'L' : 'M'} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
-  const area = `${line} L ${X(pts.length - 1).toFixed(1)} ${(H - pb).toFixed(1)} L ${pl} ${(H - pb).toFixed(1)} Z`;
-  const costLine = costVals.length ? pts.map((p, i) => `${i ? 'L' : 'M'} ${X(i).toFixed(1)} ${Y(dcaNum(p.cost)).toFixed(1)}`).join(' ') : '';
+  const pathOf = (arr) => arr.map((v, i) => `${i ? 'L' : 'M'} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
+  const totalLine = pathOf(vals);
+  const totalArea = showTotal ? `${totalLine} L ${X(pts.length - 1).toFixed(1)} ${(H - pb).toFixed(1)} L ${pl} ${(H - pb).toFixed(1)} Z` : '';
+  const costLine = costVals.length ? pathOf(pts.map((x) => dcaNum(x.cost))) : '';
   const grid = [0, 0.25, 0.5, 0.75, 1].map((g) => {
     const v = max - (max - min) * g;
     const y = pt + (H - pt - pb) * g;
@@ -5615,32 +5638,42 @@ function dcaLineBlock(rep) {
     const idx = pts.length <= xTicks ? i : Math.round((i / (xTicks - 1)) * (pts.length - 1));
     if (usedIdx.has(idx)) return '';
     usedIdx.add(idx);
-    const p = pts[idx];
-    const lbl = p.date.slice(5);
-    return `<text x="${X(idx).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="dca-axis">${lbl}</text>`;
+    return `<text x="${X(idx).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="dca-axis">${pts[idx].date.slice(5)}</text>`;
   }).join('');
   const first = vals[0];
   const lastV = vals[vals.length - 1];
   const chg = lastV - first;
+  const curvePaths = curves.map((c) => (hid[c.id]
+    ? ''
+    : `<path d="${pathOf(c.vals)}" fill="none" stroke="${c.color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity=".92"><title>${esc(c.name)}</title></path>`)).join('');
+  const lgItem = (key, name, color, value, on, extra) => `<button type="button" class="dca-lgi ${on ? 'on' : 'off'}" data-dca-line="${key}" title="点击${on ? '隐藏' : '显示'}「${esc(name)}」曲线">
+      <i style="background:${color}"></i><span class="dca-lg-n">${esc(name)}</span><span class="dca-lgv">${value}</span>${extra || ''}</button>`;
+  const legend = [
+    lgItem(DCA_TOTAL_KEY, '总收益', '#22d3ee', dcaShort(lastV), showTotal),
+    ...curves.map((c) => lgItem(esc(c.id), c.name, c.color, dcaShort(c.vals[c.vals.length - 1]), !hid[c.id]))
+  ].join('');
+  const offCount = (showTotal ? 0 : 1) + curves.filter((c) => hid[c.id]).length;
   return `<div class="dca-chart">
     <div class="dca-chart-meta">
-      <span><b class="dca-gran">按天</b>区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
-      <span class="dca-legend-inline"><i class="dca-sw" style="background:#22d3ee"></i>总市值<i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本</span>
+      <span><b class="dca-gran">按天</b>总收益区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
+      <span class="dca-legend-inline"><i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本</span>
     </div>
-    <svg viewBox="0 0 ${W} ${H}" class="dca-line" role="img" aria-label="账户市值趋势">
+    <svg viewBox="0 0 ${W} ${H}" class="dca-line" role="img" aria-label="账户与标的趋势">
       <defs><linearGradient id="dcaFill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#22d3ee" stop-opacity=".28"/><stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+        <stop offset="0%" stop-color="#22d3ee" stop-opacity=".26"/><stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
       </linearGradient></defs>
       ${grid}
-      <path d="${area}" fill="url(#dcaFill)"/>
-      ${costLine ? `<path d="${costLine}" fill="none" stroke="#8b9dff" stroke-width="1.2" stroke-dasharray="5 4" opacity=".8"/>` : ''}
-      <path d="${line}" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-      <circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.2" fill="#22d3ee"/>
+      ${totalArea ? `<path d="${totalArea}" fill="url(#dcaFill)"/>` : ''}
+      ${costLine ? `<path d="${costLine}" fill="none" stroke="#8b9dff" stroke-width="1.1" stroke-dasharray="5 4" opacity=".55"/>` : ''}
+      ${curvePaths}
+      ${showTotal ? `<path d="${totalLine}" fill="none" stroke="#22d3ee" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.4" fill="#22d3ee"/>` : ''}
       ${xlabels}
     </svg>
-    <div class="dca-chart-note">口径：横轴为交易日（MM-DD），起点 ${esc(pts[0].date)}（2026-12-25 起），共 ${pts.length} 个交易日；每日数值 = 各标的真实收盘价 × 记录表当前持仓量，末点与记录表合计一致；每个交易日自动累积真实快照</div>
+    <div class="dca-chart-legend">${legend}</div>
+    <div class="dca-chart-note">口径：横轴为交易日（MM-DD），${esc(pts[0].date)} 至 ${esc(pts[pts.length - 1].date)} 共 ${pts.length} 个交易日；每日数值取自记录表当日快照，某日未修改表格则沿用最近一次保存的前值${rep.carriedDays ? `（当前 ${rep.carriedDays} 天为前值延续）` : ''}，曲线不中断、不跳变；保存表格编辑立即写入当日快照，末点与记录表合计一致；点击图例可单独显示/隐藏曲线${offCount ? `，已隐藏 ${offCount} 条` : ''}</div>
   </div>`;
 }
+
 
 // 折线图数据：固定按天（逐日）绘制，仅按日期升序去重，不再按周/月/年聚合成周期末值
 function dcaDailyPoints(points) {
@@ -5789,6 +5822,15 @@ document.addEventListener('click', (e) => {
   }
   const pie = e.target.closest('[data-dca-pie]');
   if (pie) { S.dcaPieMode = pie.dataset.dcaPie; render(); return; }
+  const lg = e.target.closest('[data-dca-line]');
+  if (lg) {
+    if (!S.dcaLineHidden || typeof S.dcaLineHidden !== 'object') S.dcaLineHidden = {};
+    const key = lg.dataset.dcaLine;
+    if (S.dcaLineHidden[key]) delete S.dcaLineHidden[key];
+    else S.dcaLineHidden[key] = 1;
+    render();
+    return;
+  }
   if (e.target.closest('[data-dca-refresh]')) { dcaRefreshPrices(); return; }
   if (e.target.closest('[data-dca-add]')) { dcaAddItem(); return; }
   const del = e.target.closest('[data-dca-del]');

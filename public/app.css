@@ -1345,6 +1345,17 @@ body{font-size:var(--fs-sm);line-height:1.6;
 .dca-axis{fill:#6d809b;font-size:10px;font-variant-numeric:tabular-nums}
 .dca-gran{display:inline-block;margin-right:8px;padding:1px 7px;border-radius:999px;background:rgba(34,211,238,.14);color:#7ee7f5;font-size:11px;font-weight:600;letter-spacing:.3px;border:0}
 .dca-chart-note{padding:6px 4px 0;font-size:11.5px;color:#6d809b}
+.dca-chart-legend{display:flex;flex-wrap:wrap;gap:7px 9px;padding:10px 4px 2px}
+.dca-lgi{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid rgba(31,44,67,.9);background:rgba(11,21,32,.75);color:#8ea1bb;font-size:11.5px;line-height:1.5;cursor:pointer;transition:border-color .16s,background .16s,opacity .16s;font-variant-numeric:tabular-nums}
+.dca-lgi i{width:10px;height:10px;border-radius:3px;display:inline-block;flex:none;box-shadow:0 0 0 1px rgba(6,10,18,.5)}
+.dca-lgi .dca-lg-n{color:#cfe0f2}
+.dca-lgi .dca-lgv{color:#7c8da6;font-size:11px}
+.dca-lgi:hover{border-color:rgba(34,211,238,.55);color:#dceaf7}
+.dca-lgi.on{border-color:rgba(34,211,238,.75);background:rgba(34,211,238,.12);color:#dceaf7;box-shadow:0 0 0 1px rgba(34,211,238,.12) inset}
+.dca-lgi.on .dca-lgv{color:#9fdcea}
+.dca-lgi.off{border-color:rgba(31,44,67,.7);background:rgba(11,21,32,.45);opacity:.45}
+.dca-lgi.off .dca-lg-n{text-decoration:line-through;text-decoration-color:rgba(142,161,187,.8)}
+.dca-lgi.off i{filter:grayscale(1) brightness(.7)}
 
 .dca-ctable{min-width:560px}
 .dca-ctable .dca-sub td{background:#0a141f;color:#7c8da6;font-size:11.5px;letter-spacing:.4px;padding:5px 12px}
