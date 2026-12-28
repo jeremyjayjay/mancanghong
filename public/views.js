@@ -2011,6 +2011,8 @@ function render() {
   if (S.view === 'trades') refreshOpenQuotes().catch(() => {});
   // 长期定投：进入页面时拉取账本快照（含行情刷新状态）
   if (S.view === 'dca' && !S.dca && !S.dcaLoading) loadDca().catch(() => {});
+  // 长期定投趋势图：每次渲染后重新绑定悬停交互（DOM 会整体重建）
+  if (S.view === 'dca') attachDcaChartHover();
   if (S.poolFocus && S.view === 'strategy') {
     const el = document.getElementById('poolSection');
     if (el) {
@@ -5653,7 +5655,14 @@ function dcaLineBlock(rep) {
     ...curves.map((c) => lgItem(esc(c.id), c.name, c.color, dcaShort(c.vals[c.vals.length - 1]), !hid[c.id]))
   ].join('');
   const offCount = (showTotal ? 0 : 1) + curves.filter((c) => hid[c.id]).length;
-  return `<div class="dca-chart">
+  // 悬停交互所需的高亮点（总收益 + 各可见标的），初始不显示，由 attachDcaChartHover 驱动
+  const hlDots = [
+    showTotal ? `<circle class="dca-hl" data-hl="${DCA_TOTAL_KEY}" r="3.8" fill="#22d3ee" stroke="#0b1520" stroke-width="1.4"/>` : '',
+    ...curves.filter((c) => !hid[c.id]).map((c) => `<circle class="dca-hl" data-hl="${esc(c.id)}" r="3.2" fill="${c.color}" stroke="#0b1520" stroke-width="1.2"/>`)
+  ].join('');
+  // 供悬停交互读取的绘图数据（几何、值域、可见性）
+  S.dcaChartData = { pts, curves, hid, showTotal, geom: { W, H, pl, pr, pt, pb, min, max } };
+  return `<div class="dca-chart" data-dca-chart="1">
     <div class="dca-chart-meta">
       <span><b class="dca-gran">按天</b>总收益区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
       <span class="dca-legend-inline"><i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本</span>
@@ -5667,13 +5676,101 @@ function dcaLineBlock(rep) {
       ${costLine ? `<path d="${costLine}" fill="none" stroke="#8b9dff" stroke-width="1.1" stroke-dasharray="5 4" opacity=".55"/>` : ''}
       ${curvePaths}
       ${showTotal ? `<path d="${totalLine}" fill="none" stroke="#22d3ee" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.4" fill="#22d3ee"/>` : ''}
+      ${hlDots}
+      <line class="dca-cross" x1="${pl}" y1="${pt}" x2="${pl}" y2="${H - pb}" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="4 3"/>
       ${xlabels}
     </svg>
+    <div class="dca-tip" aria-hidden="true"></div>
     <div class="dca-chart-legend">${legend}</div>
     <div class="dca-chart-note">口径：横轴为交易日（MM-DD），${esc(pts[0].date)} 至 ${esc(pts[pts.length - 1].date)} 共 ${pts.length} 个交易日；每日数值取自记录表当日快照，某日未修改表格则沿用最近一次保存的前值${rep.carriedDays ? `（当前 ${rep.carriedDays} 天为前值延续）` : ''}，曲线不中断、不跳变；保存表格编辑立即写入当日快照，末点与记录表合计一致；点击图例可单独显示/隐藏曲线${offCount ? `，已隐藏 ${offCount} 条` : ''}</div>
   </div>`;
 }
 
+
+// 折线图悬停交互：竖向参考线跟随光标、高亮当日各曲线数据点、光标旁浮层按当日日期列出总收益与各标的数值（降序）
+// 移动端点击（pointerdown）同样唤出同一浮层，触摸抬起后延时自动收起
+function attachDcaChartHover() {
+  const wrap = document.querySelector('.dca-chart[data-dca-chart]');
+  const data = S.dcaChartData;
+  if (!wrap || !data || !data.pts || data.pts.length < 2) return;
+  const svg = wrap.querySelector('svg.dca-line');
+  const tip = wrap.querySelector('.dca-tip');
+  const cross = wrap.querySelector('.dca-cross');
+  if (!svg || !tip || !cross) return;
+  const { W, H, pl, pr, pt, pb, min, max } = data.geom;
+  const pts = data.pts;
+  const step = (W - pl - pr) / Math.max(1, pts.length - 1);
+  const dots = [...wrap.querySelectorAll('.dca-hl')];
+  const dotMap = new Map(dots.map((d) => [d.getAttribute('data-hl'), d]));
+  const X = (i) => pl + i * step;
+  const Y = (v) => pt + (1 - (v - min) / ((max - min) || 1)) * (H - pt - pb);
+  const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  let hideTimer = 0;
+  const hide = () => {
+    window.clearTimeout(hideTimer);
+    hideTimer = 0;
+    tip.classList.remove('on');
+    cross.classList.remove('on');
+    dots.forEach((d) => d.classList.remove('on'));
+  };
+  const showAt = (clientX, clientY) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const vbX = ((clientX - rect.left) / rect.width) * W;
+    let idx = Math.round((vbX - pl) / step);
+    idx = Math.max(0, Math.min(pts.length - 1, idx));
+    const x = X(idx);
+    cross.setAttribute('x1', x.toFixed(1));
+    cross.setAttribute('x2', x.toFixed(1));
+    cross.classList.add('on');
+    // 当天各曲线数值：总收益置顶逻辑由排序统一处理，标的按数值降序
+    const rows = [];
+    if (data.showTotal) rows.push({ name: '总收益', v: dcaNum(pts[idx].total), color: '#22d3ee', on: true });
+    data.curves.forEach((c) => rows.push({ name: c.name || c.id, v: dcaNum(c.vals[idx]), color: c.color, on: !data.hid[c.id] }));
+    rows.sort((a, b) => (b.v || 0) - (a.v || 0));
+    dots.forEach((d) => d.classList.remove('on'));
+    data.curves.forEach((c) => {
+      if (data.hid[c.id]) return;
+      const dot = dotMap.get(String(c.id));
+      if (!dot) return;
+      dot.setAttribute('cx', x.toFixed(1));
+      dot.setAttribute('cy', Y(dcaNum(c.vals[idx])).toFixed(1));
+      dot.classList.add('on');
+    });
+    if (data.showTotal) {
+      const dot = dotMap.get(DCA_TOTAL_KEY);
+      if (dot) {
+        dot.setAttribute('cx', x.toFixed(1));
+        dot.setAttribute('cy', Y(dcaNum(pts[idx].total)).toFixed(1));
+        dot.classList.add('on');
+      }
+    }
+    const date = String(pts[idx].date || '');
+    const wd = WD[new Date(`${date}T00:00:00`).getDay()] || '';
+    tip.innerHTML = `<div class="dca-tip-d">${esc(date)}<span>${wd}</span>${pts[idx].carried ? '<em>沿用前值</em>' : ''}</div>`
+      + rows.map((r) => `<div class="dca-tip-row${r.on ? '' : ' off'}"><i style="background:${r.color}"></i><span class="n">${esc(r.name)}</span><span class="v">${dcaMoney(r.v)}</span></div>`).join('');
+    // 跟随光标：贴光标右侧，越界时翻转到左侧并夹在容器内
+    const wrect = wrap.getBoundingClientRect();
+    const px = clientX - wrect.left;
+    const py = clientY - wrect.top;
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let left = px + 16;
+    if (left + tw > wrect.width - 6) left = px - tw - 16;
+    left = Math.max(6, Math.min(left, Math.max(6, wrect.width - tw - 6)));
+    let top = py - th / 2;
+    top = Math.max(4, Math.min(top, Math.max(4, wrect.height - th - 4)));
+    tip.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`;
+    tip.classList.add('on');
+  };
+  svg.addEventListener('pointermove', (e) => { window.clearTimeout(hideTimer); showAt(e.clientX, e.clientY); });
+  svg.addEventListener('pointerdown', (e) => { window.clearTimeout(hideTimer); showAt(e.clientX, e.clientY); });
+  svg.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') { window.clearTimeout(hideTimer); hideTimer = window.setTimeout(hide, 2600); }
+  });
+  svg.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') hide(); });
+  svg.addEventListener('pointercancel', hide);
+}
 
 // 折线图数据：固定按天（逐日）绘制，仅按日期升序去重，不再按周/月/年聚合成周期末值
 function dcaDailyPoints(points) {
