@@ -178,6 +178,39 @@ async function dayMinutes(code, date) {
 
 async function handleApi(req, res, url) {
   const p = url.pathname;
+  // 临时：涨停池抓取中转（国内出口访问东财；数据抓取完成后删除本段）
+  if (req.method === 'GET' && p === '/api/_ztpool') {
+    if (url.searchParams.get('k') !== 'zpfetch2027') return sendJson(res, 403, { error: 'forbidden' });
+    const date = (url.searchParams.get('date') || '').replace(/[^0-9]/g, '');
+    if (!/^\d{8}$/.test(date)) return sendJson(res, 400, { error: 'date required' });
+    try {
+      const r = await fetch(`https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=600&sort=fbt:asc&date=${date}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://quote.eastmoney.com/' }
+      });
+      const j = await r.json();
+      const pool = (j.data && j.data.pool) || [];
+      return sendJson(res, 200, {
+        date,
+        total: (j.data && j.data.tc) || 0,
+        items: pool.map((it) => ({
+          code: `${it.m === 1 ? 'sh' : 'sz'}${it.c}`,
+          name: it.n,
+          price: (Number(it.p) || 0) / 1000,
+          chg: Number(it.zdp) || 0,
+          amount: Number(it.amount) || 0,
+          turnover: Number(it.hs) || 0,
+          boards: Number(it.lbc) || 1,
+          openBoards: Number(it.zbc) || 0,
+          firstSeal: it.fbt ? String(it.fbt).padStart(6, '0') : null,
+          lastSeal: it.lbt ? String(it.lbt).padStart(6, '0') : null,
+          fund: Number(it.fund) || 0,
+          sector: it.hybk || ''
+        }))
+      });
+    } catch (err) {
+      return sendJson(res, 502, { error: err.message });
+    }
+  }
   if (req.method === 'GET' && p === '/api/meta') return sendJson(res, 200, meta());
   if (req.method === 'GET' && p === '/api/market') return sendJson(res, 200, { market: state.market, updatedAt: state.updatedAt });
   if (req.method === 'GET' && p === '/api/pulse') {
