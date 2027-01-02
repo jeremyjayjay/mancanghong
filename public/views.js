@@ -5616,7 +5616,8 @@ function dcaLineBlock(rep) {
   const curves = curvesAll
     .map((c, i) => {
       const vals = pts.map((x) => profitOf(x, c.id));
-      return { id: c.id, name: c.name || c.id, category: c.category, vals, max: Math.max(...vals), min: Math.min(...vals), color: DCA_COLORS[i % DCA_COLORS.length] };
+      // 配色从第 2 个色号开始，避免与总收益曲线的青色撞色
+      return { id: c.id, name: c.name || c.id, category: c.category, vals, max: Math.max(...vals), min: Math.min(...vals), color: DCA_COLORS[(i + 1) % DCA_COLORS.length] };
     })
     .filter((c) => Math.abs(c.max) > 0.005 || Math.abs(c.min) > 0.005);
   const showTotal = !hid[DCA_TOTAL_KEY];
