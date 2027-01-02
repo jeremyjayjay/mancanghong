@@ -6,6 +6,11 @@ on:
         description: '起始日期 YYYYMMDD'
         required: false
         default: '20240101'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/fetch-ztpool.js'
+      - '.github/workflows/ztpool.yml'
 jobs:
   fetch:
     runs-on: ubuntu-latest
