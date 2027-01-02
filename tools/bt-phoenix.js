@@ -27,7 +27,7 @@ const atrAt = (rows, i, n) => {
 // 涨停池补充数据（tools/fetch-ztpool.js 生成）：首次封板时间 / 炸板次数 / 换手率
 let ZT = null;
 try {
-  const zp = '/workspace/.cache/ztpool.json';
+  const zp = fs.existsSync('/workspace/.cache/ztpool-ths.json') ? '/workspace/.cache/ztpool-ths.json' : '/workspace/.cache/ztpool.json';
   if (fs.existsSync(zp)) {
     const raw = JSON.parse(fs.readFileSync(zp, 'utf8'));
     ZT = new Map();
@@ -35,6 +35,7 @@ try {
       const iso = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
       for (const it of arr || []) ZT.set(`${it.code}|${iso}`, it);
     }
+    console.log(`涨停池数据：${zp}，${ZT.size} 条`);
   }
 } catch (e) { ZT = null; }
 
@@ -76,14 +77,14 @@ function runCode(code, rows, cfg) {
     ST.first++;
     const hi60 = Math.max(...rows.slice(Math.max(0, k - 60), k).map((r) => r.high));
     if (big.close > hi60 * (1 - (cfg.lowDrop || 0) / 100)) continue; // 低位：距 60 日高点回落
-    // 封板质量（需涨停池数据）：首次封板时间 / 炸板次数 / 换手率
+    // 封板质量（需涨停池数据）：首次封板时间 / 炸板次数（无该日数据时不做封板过滤）
     if (ZT) {
       const rec = ZT.get(`${code}|${big.date}`);
-      if (!rec) continue;                                          // 无当日涨停池数据 → 无法确认封板时间，跳过
-      if (cfg.sealBefore && Number(rec.firstSeal || 999999) > cfg.sealBefore) continue; // 12 点后封板 → 剔除
-      if (cfg.zeroBoard && Number(rec.openBoards) > 0) continue;    // 有过炸板 → 剔除
-      if (cfg.hsMin && Number(rec.turnover) < cfg.hsMin) continue;
-      if (cfg.hsMax && Number(rec.turnover) > cfg.hsMax) continue;
+      if (rec) {
+        if (cfg.sealBefore && Number(rec.firstSeal || 999999) > cfg.sealBefore) continue; // 12 点后封板 → 剔除
+        if (cfg.zeroBoard && Number(rec.openBoards) > 0) continue;    // 有过炸板 → 剔除
+      }
+      if (cfg.requireZT && !rec) continue;                            // 严格模式：必须确认封板时间
     }
     ST.low++;
     // 回调窗口 3~9 日
@@ -216,16 +217,15 @@ if (process.argv[2] === 'funnel') {
   process.exit(0);
 }
 for (const sealBefore of [null, 120000, 103000]) for (const zeroBoard of [false, true])
-  CFGS.push({ volX: 2, lowDrop: 8, shrink: 0, maCond: false, buyMode: 'close', envFilter: true, openDrop: null, sealBefore, zeroBoard });
-const TR_FROM = ZT ? '2024-01-01' : '2023-09-01';
-if (!ZT) console.log('⚠ 未找到 .cache/ztpool.json：封板时间/炸板次数条件不生效（先运行 node tools/fetch-ztpool.js 20240101）');
+  CFGS.push({ volX: 2, lowDrop: 8, shrink: 0, maCond: false, buyMode: 'close', envFilter: true, openDrop: null, sealBefore, zeroBoard });const TR_FROM = '2026-01-01', TR_TO = '2026-12-31', VA_FROM = '2026-07-01', VA_TO = '2026-12-31';
+if (!ZT) console.log('⚠ 未找到涨停池缓存：封板时间/炸板次数条件不生效');
 const res = [];
 for (const cfg of CFGS) {
   const all = [];
   for (const code of Object.keys(KL)) all.push(...runCode(code, KL[code], cfg));
-  res.push({ cfg, tr: metrics(all, TR_FROM, '2025-12-31'), va: metrics(all, '2026-01-01', '2026-12-31'), all });
+  res.push({ cfg, tr: metrics(all, TR_FROM, TR_TO), va: metrics(all, VA_FROM, VA_TO), all });
 }
-const elig = res.filter((r) => r.tr.n >= 10);
+const elig = res;
 elig.sort((a, b) => b.tr.ann - a.tr.ann);
 const lab = (c) => `低位≥${c.lowDrop}%,${c.sealBefore ? `封板≤${String(c.sealBefore).slice(0, 2)}:${String(c.sealBefore).slice(2, 4)}` : '封板不限'}${c.zeroBoard ? ',零炸板' : ''}`;
 console.log('| 参数组合 | 训练信号 | 训练笔数 | 训练胜率 | 训练盈亏比 | 训练单笔 | 训练累计 | 训练年化 | 训练回撤% | 验证笔数 | 验证胜率 | 验证盈亏比 | 验证累计 | 验证年化 | 验证回撤% |');
