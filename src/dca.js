@@ -336,9 +336,16 @@ function recordSnapshot(db) {
   // 只在交易日（周一至周五）累积真实快照，周末与节假日不写入
   const wday = new Date(`${date}T00:00:00Z`).getUTCDay();
   if (wday === 0 || wday === 6) return;
+  // items 存市值，costs/dividends 存各标的当日成本金额与已收分红，供趋势图按「收益金额（盈亏）」口径还原
   const items = {};
-  for (const r of rows) items[r.id] = r.marketValue;
-  const row = { date, at: nowIso(), total: summary.totalValue, cost: summary.totalCost, profit: summary.totalProfit, items };
+  const costs = {};
+  const dividends = {};
+  for (const r of rows) {
+    items[r.id] = r.marketValue;
+    costs[r.id] = r.costAmount;
+    dividends[r.id] = r.dividend;
+  }
+  const row = { date, at: nowIso(), total: summary.totalValue, cost: summary.totalCost, dividend: summary.totalDividend, profit: summary.totalProfit, items, costs, dividends };
   db.snapshots = (db.snapshots || []).filter((s) => s.date !== date);
   db.snapshots.push(row);
   db.snapshots.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -402,24 +409,77 @@ async function dailySeries(db, force) {
   const points = dates.map((date) => {
     const snap = pickAt(date);
     const items = {};
-    let total = 0;
     for (const r of rows) {
       // 无任何快照时用表格当前值（水平线），有快照时缺失该标的记为 0（该标的当日尚未建仓）
       const v = !hasSnap
         ? num(r.marketValue)
         : snap && snap.items && snap.items[r.id] !== undefined ? num(snap.items[r.id]) : 0;
       items[r.id] = r2(v);
-      total += items[r.id];
     }
-    const cost = snap && num(snap.cost) > 0 ? r2(num(snap.cost)) : r2(summary.totalCost);
-    return { date, total: r2(total), cost, items, snap: !!(snap && snap.date === date), carried: !!(snap && snap.date !== date) };
+    const total = rows.reduce((acc, r) => acc + items[r.id], 0);
+    const cost = hasSnap && snap && num(snap.cost) > 0 ? r2(num(snap.cost)) : r2(summary.totalCost);
+    // 各标的当日成本金额：
+    // 1) 新快照已记录 costs，直接取真实值；
+    // 2) 旧快照（本次改动之前写入的）没有分标的成本，按当日持仓还原：有行情的标的用「当日市值 ÷ 现价」还原当日股数，
+    //    再乘成本价；现金/场外基金等手动维护市值的标的按当日市值乘当前成本率折算。最后按当日总成本统一校正，
+    //    保证各标的成本之和 = 当日总成本，从而各标的盈亏之和 = 当日总盈亏，与总收益曲线口径一致。
+    const hasCostMap = !!(snap && snap.costs);
+    const estCost = {};
+    if (!hasCostMap) {
+      for (const r of rows) {
+        const mv = num(items[r.id]);
+        const price = num(r.price);
+        const costPrice = num(r.costPrice);
+        if (isQuotable(r) && price > 0 && costPrice > 0) {
+          estCost[r.id] = costPrice * (mv > 0 ? Math.round(mv / price) : 0);
+        } else {
+          const mvNow = num(r.marketValue);
+          const rate = mvNow > 0 ? num(r.costAmount) / mvNow : 1;
+          estCost[r.id] = mv * rate;
+        }
+      }
+    }
+    const estSum = Object.keys(estCost).reduce((acc, k) => acc + estCost[k], 0);
+    const fixScale = !hasCostMap && estSum > 0 && cost > 0 ? cost / estSum : 1;
+    const hasDivMap = !!(snap && snap.dividends);
+    const profitItems = {};
+    let dividend = 0;
+    let profit = 0;
+    for (const r of rows) {
+      const c = hasCostMap
+        ? (snap.costs[r.id] !== undefined ? num(snap.costs[r.id]) : num(r.costAmount))
+        : estCost[r.id] * fixScale;
+      const dv = hasDivMap && snap.dividends[r.id] !== undefined ? num(snap.dividends[r.id]) : num(r.dividend);
+      // 该标的当日收益金额（盈亏）= 市值 + 已收分红 - 成本金额
+      profitItems[r.id] = r2(items[r.id] + dv - c);
+      dividend += dv;
+      profit += profitItems[r.id];
+    }
+    return {
+      date,
+      total: r2(total),
+      cost,
+      dividend: r2(dividend),
+      // 当日快照已记录总盈亏时以记录为准（历史真实值），否则按 市值+分红-成本 现算
+      profit: snap && Number.isFinite(Number(snap.profit)) ? r2(num(snap.profit)) : r2(profit),
+      items,
+      profitItems,
+      snap: !!(snap && snap.date === date),
+      carried: !!(snap && snap.date !== date)
+    };
   });
   // 当日点始终以记录表当前合计为准，保证与表格一致
   const todayPoint = {
     date: today,
     total: r2(summary.totalValue),
     cost: r2(summary.totalCost),
+    dividend: r2(summary.totalDividend),
+    profit: r2(summary.totalProfit),
     items: curItems,
+    profitItems: rows.reduce((acc, r) => {
+      acc[r.id] = r2(num(r.profit));
+      return acc;
+    }, {}),
     snap: snaps.some((s) => s.date === today),
     carried: false
   };

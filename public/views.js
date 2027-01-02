@@ -5527,7 +5527,7 @@ function dcaPerfView(d) {
       ${dcaPieBlock(pieSrc, s.totalValue)}
     </section>
     <section class="card">
-      <div class="card-h"><div class="card-t">账户趋势</div><div class="card-s">${rep ? esc(rep.sourceLabel || '') : '正在生成…'}</div></div>
+      <div class="card-h"><div class="card-t">收益趋势</div><div class="card-s">${rep ? esc(rep.sourceLabel || '') : '正在生成…'} · 纵轴为收益金额（盈亏）</div></div>
       ${rep ? dcaLineBlock(rep) : `<div class="empty">正在计算账户历史净值…</div>`}
     </section>
     <section class="card dca-span2">
@@ -5581,8 +5581,23 @@ function dcaPieBlock(list, totalValue) {
   </div>`;
 }
 
-// 折线图：总收益（账户总市值）+ 每个标的各一条曲线，固定按天（逐日）取点，未更新表格的日期沿用最近一次保存的前值
+// 折线图：纵轴画的是「收益金额（盈亏）」——总收益 = 市值 + 已收分红 - 成本金额，各标的曲线同理；
+// 纵轴零点即投入成本基准线（市值 = 成本 - 已收分红 时盈亏为 0），固定按天（逐日）取点，未更新表格的日期沿用最近一次保存的前值
 const DCA_TOTAL_KEY = '__total__';
+// 纵轴刻度文案：绝对值 ≥ 1 万按万、否则按元，始终带正负号
+function dcaProfitAxis(v) {
+  const n = dcaNum(v);
+  const abs = Math.abs(n);
+  const body = abs >= 10000 ? `${(abs / 10000).toFixed(2)}万` : `${Math.round(abs)}元`;
+  return `${n > 0 ? '+' : n < 0 ? '-' : ''}${body}`;
+}
+// 图例与浮层的收益金额文案：带符号、千分位
+function dcaProfitText(v) {
+  const n = dcaNum(v);
+  const abs = Math.abs(n);
+  const body = abs >= 10000 ? `${(abs / 10000).toFixed(2)} 万` : abs.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${n > 0 ? '+' : n < 0 ? '-' : ''}${body}`;
+}
 function dcaLineBlock(rep) {
   const pts = dcaDailyPoints(rep.points || []);
   if (pts.length < 2) {
@@ -5593,45 +5608,50 @@ function dcaLineBlock(rep) {
   const curvesAll = rep.curves && rep.curves.length
     ? rep.curves
     : [...new Set([].concat(...pts.map((x) => Object.keys(x.items || {}))))].map((id) => ({ id, name: id }));
+  // 某标的某日的收益金额（盈亏）；后端未提供 profitItems 时退回按市值画（兼容旧数据）
+  const profitOf = (x, id) => {
+    const pi = x && x.profitItems ? x.profitItems : null;
+    return pi && pi[id] !== undefined ? dcaNum(pi[id]) : dcaNum((x && x.items) || {})[id] || 0;
+  };
   const curves = curvesAll
     .map((c, i) => {
-      const vals = pts.map((x) => dcaNum((x.items || {})[c.id]));
-      return { id: c.id, name: c.name || c.id, category: c.category, vals, max: Math.max(...vals), color: DCA_COLORS[i % DCA_COLORS.length] };
+      const vals = pts.map((x) => profitOf(x, c.id));
+      return { id: c.id, name: c.name || c.id, category: c.category, vals, max: Math.max(...vals), min: Math.min(...vals), color: DCA_COLORS[i % DCA_COLORS.length] };
     })
-    .filter((c) => c.max > 0);
+    .filter((c) => Math.abs(c.max) > 0.005 || Math.abs(c.min) > 0.005);
   const showTotal = !hid[DCA_TOTAL_KEY];
   const W = 780;
   const H = 268;
-  const pl = 62;
+  const pl = 76;
   const pr = 14;
   const pt = 14;
   const pb = 26;
-  const vals = pts.map((x) => dcaNum(x.total));
-  const pool = [];
+  const vals = pts.map((x) => dcaNum(x.profit));
+  // 值域必须包含 0，保证成本基准线（盈亏 0）始终在可视范围内
+  const pool = [0];
   if (showTotal) pool.push(...vals);
   curves.forEach((c) => {
     if (!hid[c.id]) pool.push(...c.vals);
   });
-  const costVals = pts.map((x) => dcaNum(x.cost)).filter((v) => v > 0);
-  const allv = pool.concat(costVals.length ? costVals : vals);
-  const base = allv.length ? allv : [0, 1];
-  let min = Math.min(...base);
-  let max = Math.max(...base);
+  let min = Math.min(...pool);
+  let max = Math.max(...pool);
   if (!(max > min)) max = min + (Math.abs(min) * 0.02 || 1);
   const span = max - min || 1;
   min -= span * 0.14;
   max += span * 0.14;
   const X = (i) => pl + (i / Math.max(1, pts.length - 1)) * (W - pl - pr);
   const Y = (v) => pt + (1 - (v - min) / (max - min || 1)) * (H - pt - pb);
+  const Y0 = Y(0);
   const pathOf = (arr) => arr.map((v, i) => `${i ? 'L' : 'M'} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
   const totalLine = pathOf(vals);
-  const totalArea = showTotal ? `${totalLine} L ${X(pts.length - 1).toFixed(1)} ${(H - pb).toFixed(1)} L ${pl} ${(H - pb).toFixed(1)} Z` : '';
-  const costLine = costVals.length ? pathOf(pts.map((x) => dcaNum(x.cost))) : '';
+  const totalArea = showTotal ? `${totalLine} L ${X(pts.length - 1).toFixed(1)} ${Y0.toFixed(1)} L ${pl} ${Y0.toFixed(1)} Z` : '';
+  // 投入成本基准线：收益金额口径下就是纵轴 0 刻度
+  const zeroLine = `<line x1="${pl}" y1="${Y0.toFixed(1)}" x2="${W - pr}" y2="${Y0.toFixed(1)}" stroke="#8b9dff" stroke-width="1.1" stroke-dasharray="5 4" opacity=".75"><title>投入成本基准线：盈亏 0（市值 = 成本 - 已收分红）</title></line>`;
   const grid = [0, 0.25, 0.5, 0.75, 1].map((g) => {
     const v = max - (max - min) * g;
     const y = pt + (H - pt - pb) * g;
     return `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="rgba(31,44,67,.85)" stroke-width="1"/>
-      <text x="${pl - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="dca-axis">${(v / 10000).toFixed(1)}万</text>`;
+      <text x="${pl - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="dca-axis">${dcaProfitAxis(v)}</text>`;
   }).join('');
   // 交易日少时按实际点数取刻度，避免同一标签重复；标签统一 MM-DD
   const xTicks = Math.max(2, Math.min(6, pts.length));
@@ -5645,14 +5665,16 @@ function dcaLineBlock(rep) {
   const first = vals[0];
   const lastV = vals[vals.length - 1];
   const chg = lastV - first;
+  const firstCost = dcaNum(pts[0].cost);
+  const chgPct = firstCost > 0 ? (chg / firstCost) * 100 : 0;
   const curvePaths = curves.map((c) => (hid[c.id]
     ? ''
     : `<path d="${pathOf(c.vals)}" fill="none" stroke="${c.color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity=".92"><title>${esc(c.name)}</title></path>`)).join('');
   const lgItem = (key, name, color, value, on, extra) => `<button type="button" class="dca-lgi ${on ? 'on' : 'off'}" data-dca-line="${key}" title="点击${on ? '隐藏' : '显示'}「${esc(name)}」曲线">
       <i style="background:${color}"></i><span class="dca-lg-n">${esc(name)}</span><span class="dca-lgv">${value}</span>${extra || ''}</button>`;
   const legend = [
-    lgItem(DCA_TOTAL_KEY, '总收益', '#22d3ee', dcaShort(lastV), showTotal),
-    ...curves.map((c) => lgItem(esc(c.id), c.name, c.color, dcaShort(c.vals[c.vals.length - 1]), !hid[c.id]))
+    lgItem(DCA_TOTAL_KEY, '总收益', '#22d3ee', dcaProfitText(lastV), showTotal),
+    ...curves.map((c) => lgItem(esc(c.id), c.name, c.color, dcaProfitText(c.vals[c.vals.length - 1]), !hid[c.id]))
   ].join('');
   const offCount = (showTotal ? 0 : 1) + curves.filter((c) => hid[c.id]).length;
   // 悬停交互所需的高亮点（总收益 + 各可见标的），初始不显示，由 attachDcaChartHover 驱动
@@ -5664,16 +5686,16 @@ function dcaLineBlock(rep) {
   S.dcaChartData = { pts, curves, hid, showTotal, geom: { W, H, pl, pr, pt, pb, min, max } };
   return `<div class="dca-chart" data-dca-chart="1">
     <div class="dca-chart-meta">
-      <span><b class="dca-gran">按天</b>总收益区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(first > 0 ? (chg / first) * 100 : 0)}）</span>
-      <span class="dca-legend-inline"><i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本</span>
+      <span><b class="dca-gran">按天</b>总收益区间变化 <b class="${dcaTone(chg)}">${dcaSigned(chg)}</b>（${dcaPct(chgPct)}）· 纵轴为收益金额</span>
+      <span class="dca-legend-inline"><i class="dca-sw" style="background:#8b9dff;height:0;border-top:1px dashed #8b9dff"></i>投入成本基准（盈亏 0）</span>
     </div>
-    <svg viewBox="0 0 ${W} ${H}" class="dca-line" role="img" aria-label="账户与标的趋势">
+    <svg viewBox="0 0 ${W} ${H}" class="dca-line" role="img" aria-label="账户与标的收益趋势（纵轴为收益金额）">
       <defs><linearGradient id="dcaFill" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="#22d3ee" stop-opacity=".26"/><stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
       </linearGradient></defs>
       ${grid}
       ${totalArea ? `<path d="${totalArea}" fill="url(#dcaFill)"/>` : ''}
-      ${costLine ? `<path d="${costLine}" fill="none" stroke="#8b9dff" stroke-width="1.1" stroke-dasharray="5 4" opacity=".55"/>` : ''}
+      ${zeroLine}
       ${curvePaths}
       ${showTotal ? `<path d="${totalLine}" fill="none" stroke="#22d3ee" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(pts.length - 1).toFixed(1)}" cy="${Y(lastV).toFixed(1)}" r="3.4" fill="#22d3ee"/>` : ''}
       ${hlDots}
@@ -5682,7 +5704,7 @@ function dcaLineBlock(rep) {
     </svg>
     <div class="dca-tip" aria-hidden="true"></div>
     <div class="dca-chart-legend">${legend}</div>
-    <div class="dca-chart-note">口径：横轴为交易日（MM-DD），${esc(pts[0].date)} 至 ${esc(pts[pts.length - 1].date)} 共 ${pts.length} 个交易日；每日数值取自记录表当日快照，某日未修改表格则沿用最近一次保存的前值${rep.carriedDays ? `（当前 ${rep.carriedDays} 天为前值延续）` : ''}，曲线不中断、不跳变；保存表格编辑立即写入当日快照，末点与记录表合计一致；点击图例可单独显示/隐藏曲线${offCount ? `，已隐藏 ${offCount} 条` : ''}</div>
+    <div class="dca-chart-note">口径：纵轴为收益金额（盈亏 = 市值 + 已收分红 − 成本金额），零点虚线即投入成本基准线（盈亏 0），零轴以上为浮盈、以下为浮亏；横轴为交易日（MM-DD），${esc(pts[0].date)} 至 ${esc(pts[pts.length - 1].date)} 共 ${pts.length} 个交易日；每日数值取自记录表当日快照，某日未修改表格则沿用最近一次保存的前值${rep.carriedDays ? `（当前 ${rep.carriedDays} 天为前值延续）` : ''}，曲线不中断、不跳变；保存表格编辑即在当日写入快照（仅交易日写入，周末与节假日只更新表格不新增点），交易日末点与记录表盈亏合计一致；点击图例可单独显示/隐藏曲线${offCount ? `，已隐藏 ${offCount} 条` : ''}</div>
   </div>`;
 }
 
@@ -5723,9 +5745,9 @@ function attachDcaChartHover() {
     cross.setAttribute('x1', x.toFixed(1));
     cross.setAttribute('x2', x.toFixed(1));
     cross.classList.add('on');
-    // 当天各曲线数值：总收益置顶逻辑由排序统一处理，标的按数值降序
+    // 当天各曲线数值：均为收益金额（盈亏），总收益置顶逻辑由排序统一处理，标的按数值降序
     const rows = [];
-    if (data.showTotal) rows.push({ name: '总收益', v: dcaNum(pts[idx].total), color: '#22d3ee', on: true });
+    if (data.showTotal) rows.push({ name: '总收益', v: dcaNum(pts[idx].profit), color: '#22d3ee', on: true });
     data.curves.forEach((c) => rows.push({ name: c.name || c.id, v: dcaNum(c.vals[idx]), color: c.color, on: !data.hid[c.id] }));
     rows.sort((a, b) => (b.v || 0) - (a.v || 0));
     dots.forEach((d) => d.classList.remove('on'));
@@ -5741,14 +5763,14 @@ function attachDcaChartHover() {
       const dot = dotMap.get(DCA_TOTAL_KEY);
       if (dot) {
         dot.setAttribute('cx', x.toFixed(1));
-        dot.setAttribute('cy', Y(dcaNum(pts[idx].total)).toFixed(1));
+        dot.setAttribute('cy', Y(dcaNum(pts[idx].profit)).toFixed(1));
         dot.classList.add('on');
       }
     }
     const date = String(pts[idx].date || '');
     const wd = WD[new Date(`${date}T00:00:00`).getDay()] || '';
     tip.innerHTML = `<div class="dca-tip-d">${esc(date)}<span>${wd}</span>${pts[idx].carried ? '<em>沿用前值</em>' : ''}</div>`
-      + rows.map((r) => `<div class="dca-tip-row${r.on ? '' : ' off'}"><i style="background:${r.color}"></i><span class="n">${esc(r.name)}</span><span class="v">${dcaMoney(r.v)}</span></div>`).join('');
+      + rows.map((r) => `<div class="dca-tip-row${r.on ? '' : ' off'}"><i style="background:${r.color}"></i><span class="n">${esc(r.name)}</span><span class="v">${dcaProfitText(r.v)}</span></div>`).join('');
     // 跟随光标：贴光标右侧，越界时翻转到左侧并夹在容器内
     const wrect = wrap.getBoundingClientRect();
     const px = clientX - wrect.left;
