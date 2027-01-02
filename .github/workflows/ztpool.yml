@@ -1,0 +1,34 @@
+name: fetch-ztpool
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: '起始日期 YYYYMMDD'
+        required: false
+        default: '20240101'
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 连通性探测
+        run: |
+          echo "runner 出口 IP: $(curl -s -m 10 https://api.ipify.org || echo unknown)"
+          echo "--- 东财涨停池探测 ---"
+          curl -s -m 20 -A 'Mozilla/5.0' -e 'https://quote.eastmoney.com/' \
+            "https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=3&sort=fbt:asc&date=20251225" | head -c 500
+          echo ""
+      - name: 抓取历史涨停池
+        run: node tools/fetch-ztpool.js ${{ github.event.inputs.start }}
+      - name: 上传结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ztpool
+          path: .cache/ztpool.json
+          retention-days: 30
+          if-no-files-found: warn

@@ -7,3 +7,6 @@ data/
 .DS_Store
 Thumbs.db
 .env
+
+# 回测数据缓存
+.cache/
